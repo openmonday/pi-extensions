@@ -9,8 +9,6 @@ import { test } from "node:test";
 const queritModuleUrl = new URL("../src/providers/querit.ts", import.meta.url).href;
 const searchModuleUrl = new URL("../src/search/router.ts", import.meta.url).href;
 const extractModuleUrl = new URL("../src/fetch/extract.ts", import.meta.url).href;
-const curatorPageModuleUrl = new URL("../src/curator/curator-page.ts", import.meta.url)
-	.href;
 
 const PROVIDER_ENV_KEYS = [
 	"OPENAI_API_KEY",
@@ -473,38 +471,6 @@ test("fetch_content uses Querit after local and earlier hosted extraction fail",
 	});
 });
 
-test("curator page exposes Querit as a manual provider", async () => {
-	const { generateCuratorPage } = await import(curatorPageModuleUrl);
-	const page = generateCuratorPage(
-		["querit query"],
-		"session-token",
-		20,
-		{
-			all: false,
-			openai: false,
-			brave: false,
-			parallel: false,
-			tinyfish: false,
-			search1api: false,
-			querit: true,
-			tavily: false,
-			serpdive: false,
-			searxng: false,
-			perplexity: false,
-			exa: false,
-			gemini: false,
-			kimi: false,
-			anysearch: false,
-		},
-		"querit",
-		"querit",
-		[],
-		null,
-	);
-	assert.match(page, /data-provider="querit"/);
-	assert.match(page, />Querit<\/button>/);
-	assert.match(page, /provider-tag\.provider-querit/);
-});
 
 test("Querit provider timeout continues to the next fetch_content fallback", async () => {
 	const home = await createHome({

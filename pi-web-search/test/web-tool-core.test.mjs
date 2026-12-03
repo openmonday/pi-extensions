@@ -168,7 +168,7 @@ test("standalone direct image fetch fails clearly without loading Pi or Pi-only 
 	assert.equal(out.isError, true);
 	assert.match(out.content[0].text, /Direct image fetch is not supported over MCP/);
 	assert.ok(loaded.some(url => url.endsWith("/extract.ts")), "the image request went through extraction");
-	const piOnly = loaded.filter(url => /\/(index|tool-activation|curator-[a-z]+|summary-review|summary-model-scope|page-query|query-rewrite)\.ts$/.test(url));
+	const piOnly = loaded.filter(url => /\/(index|tool-activation|summary-review|summary-model-scope|page-query)\.ts$/.test(url));
 	assert.deepEqual(piOnly, []);
 });
 

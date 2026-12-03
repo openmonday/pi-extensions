@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 
-const summaryUrl = new URL("../src/curator/summary-review.ts", import.meta.url).href;
+const summaryUrl = new URL("../src/summary/summary-review.ts", import.meta.url).href;
 
 test("pre-aborted summary rejects without creating an unhandled abort contender", async () => {
 	const { generateSummaryDraft } = await import(summaryUrl);

@@ -147,7 +147,7 @@ test("Baizhi supports shared credential source rules without credential-resoluti
 	await assert.rejects(searchWithBaizhi("q"), /environment-empty/);
 	await writeFile(join(home, "web-search.json"), JSON.stringify({ webSearch: { allowedProviders: ["baizhi"] } }));
 });
-test("Baizhi is explicit-only, available to provider arrays, labels and the Curator", async () => {
+test("Baizhi is explicit-only, available to provider arrays and labels", async () => {
 	reset();
 	const { search, ALL_SEARCH_PROVIDERS, providerLabel } = await import("../src/search/router.ts");
 	assert.ok(!ALL_SEARCH_PROVIDERS.includes("baizhi"));
@@ -157,9 +157,6 @@ test("Baizhi is explicit-only, available to provider arrays, labels and the Cura
 	assert.equal((await search("q", { provider: "baizhi" })).provider, "baizhi");
 	assert.equal((await search("q", { provider: ["baizhi"] })).provider, "all");
 	assert.equal(providerLabel("baizhi"), "Baizhi");
-	const { generateCuratorPage } = await import("../src/curator/curator-page.ts");
-	const available = new Proxy({ all: false, baizhi: true }, { get: (target, property) => target[property] ?? false });
-	assert.match(generateCuratorPage(["q"], "token", 20, available, "baizhi", "baizhi", [], null), /data-provider="baizhi"/);
 });
 
 test("real Pi resource loader, extension binding and agent prompt dispatch Baizhi; includeContent does not guess sources", async () => {

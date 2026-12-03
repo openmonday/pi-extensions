@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
-import { homedir, hostname, tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 let cachedWebSearchConfigDir: string | undefined;
@@ -192,49 +192,6 @@ export async function fetchWithCredentialRedirects(
 		}
 		current = next;
 	}
-}
-
-export interface CuratorNetworkConfig {
-	/** Whether remote access was opted into via curatorRemote. */
-	enabled: boolean;
-	host: string;
-	bind: string;
-}
-
-const LOCAL_CURATOR_NETWORK_DEFAULTS: CuratorNetworkConfig = { enabled: false, host: "localhost", bind: "127.0.0.1" };
-
-function trimmedString(value: unknown): string | undefined {
-	if (typeof value !== "string") return undefined;
-	const trimmed = value.trim();
-	return trimmed.length > 0 ? trimmed : undefined;
-}
-
-/** Resolves the curator server bind address and URL host from `curatorRemote`. */
-export function resolveCuratorNetworkConfig(): CuratorNetworkConfig {
-	const configPath = getWebSearchConfigPath();
-	if (!existsSync(configPath)) return LOCAL_CURATOR_NETWORK_DEFAULTS;
-
-	let raw: unknown;
-	try {
-		raw = JSON.parse(readFileSync(configPath, "utf-8"));
-	} catch {
-		return LOCAL_CURATOR_NETWORK_DEFAULTS;
-	}
-	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return LOCAL_CURATOR_NETWORK_DEFAULTS;
-
-	const curatorRemote = (raw as Record<string, unknown>).curatorRemote;
-	if (curatorRemote === true) return { enabled: true, host: hostname(), bind: "0.0.0.0" };
-
-	if (curatorRemote && typeof curatorRemote === "object" && !Array.isArray(curatorRemote)) {
-		const obj = curatorRemote as Record<string, unknown>;
-		return {
-			enabled: true,
-			host: trimmedString(obj.host) ?? hostname(),
-			bind: trimmedString(obj.bind) ?? "0.0.0.0",
-		};
-	}
-
-	return LOCAL_CURATOR_NETWORK_DEFAULTS;
 }
 
 export function formatSeconds(s: number): string {

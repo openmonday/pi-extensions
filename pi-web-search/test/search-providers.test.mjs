@@ -1162,47 +1162,6 @@ test("OpenAI search uses configured Responses endpoint", async () => {
 	assert.equal(output.answer, "gateway answer");
 });
 
-test("curator auto default follows the active model provider", async () => {
-	const { resolveCuratorDefaultProvider } = await import(indexModuleUrl);
-	const available = {
-		all: true,
-		openai: true,
-		brave: false,
-		parallel: false,
-		"parallel-mcp": false,
-		tinyfish: false,
-		search1api: false,
-		searchinfinity: false,
-		querit: false,
-		tavily: false,
-		firecrawl: false,
-		jina: false,
-		serpdive: false,
-		searxng: false,
-		duckduckgo: false,
-		perplexity: false,
-		exa: true,
-		gemini: false,
-		kagi: false,
-		bocha: false,
-		ollama: false,
-		anysearch: false,
-		xai: false,
-		brightdata: false,
-		serpbase: false,
-		serper: false,
-		valyu: false,
-	};
-
-	assert.equal(resolveCuratorDefaultProvider("auto", available, { model: { provider: "openai-codex" } }), "openai");
-	assert.equal(resolveCuratorDefaultProvider("auto", available, { model: { provider: "openai" } }), "exa");
-	const signIn = (isOAuth) => ({ model: { provider: "openai" }, modelRegistry: { isUsingOAuth: () => isOAuth } });
-	assert.equal(resolveCuratorDefaultProvider("auto", available, signIn(true)), "openai");
-	assert.equal(resolveCuratorDefaultProvider("auto", available, signIn(false)), "exa");
-	assert.equal(resolveCuratorDefaultProvider("auto", { ...available, exa: false }, { model: { provider: "openai" } }), "openai");
-	assert.equal(resolveCuratorDefaultProvider("auto", { ...available, openai: false, exa: false, bocha: true, ollama: true }), "bocha");
-});
-
 test("auto search prefers Codex-backed OpenAI search when the selected model is openai-codex", async () => {
 	const home = await mkdtemp(join(tmpdir(), "pi-web-search-auto-codex-selected-"));
 	const child = runChild(`

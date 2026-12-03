@@ -1187,34 +1187,3 @@ for (const [status, kind] of [[400, "invalid-request"], [401, "auth"], [403, "au
 	});
 }
 
-test("curator page exposes Bright Data as a manual provider", async () => {
-	const curatorPageModuleUrl = new URL("../src/curator/curator-page.ts", import.meta.url).href;
-	const { generateCuratorPage } = await import(curatorPageModuleUrl);
-	const page = generateCuratorPage(
-		["brightdata query"],
-		"session-token",
-		20,
-		{
-			openai: false,
-			brave: false,
-			parallel: false,
-			tinyfish: false,
-			tavily: false,
-			serpdive: false,
-			brightdata: true,
-			searxng: false,
-			perplexity: false,
-			exa: false,
-			gemini: false,
-			kimi: false,
-			anysearch: false,
-		},
-		"brightdata",
-		"brightdata",
-		[],
-		null,
-	);
-	assert.match(page, /data-provider="brightdata"/);
-	assert.match(page, />Bright Data<\/button>/);
-	assert.match(page, /provider-tag\.provider-brightdata/);
-});

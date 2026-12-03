@@ -7,7 +7,6 @@ import { test } from "node:test";
 
 const deepseekModuleUrl = new URL("../src/providers/deepseek.ts", import.meta.url).href;
 const searchModuleUrl = new URL("../src/search/router.ts", import.meta.url).href;
-const curatorPageModuleUrl = new URL("../src/curator/curator-page.ts", import.meta.url).href;
 
 async function withHome(config, run) {
 	const home = await mkdtemp(join(tmpdir(), "pi-web-search-deepseek-"));
@@ -159,14 +158,6 @@ test("DeepSeek reports API errors redacted and rejects malformed responses", () 
 	assert.match(json, /DeepSeek returned invalid JSON/);
 }));
 
-test("DeepSeek appears in the Curator", async () => {
-	const { generateCuratorPage } = await import(curatorPageModuleUrl);
-	const available = new Proxy({ all: false, deepseek: true }, { get: (target, property) => target[property] ?? false });
-	const html = generateCuratorPage(["query"], "token", 20, available, "deepseek", "deepseek", [], null);
-	assert.match(html, /data-provider="deepseek"/);
-	assert.match(html, />DeepSeek<\/button>/);
-	assert.match(html, /provider === "deepseek"\) return "DeepSeek"/);
-});
 
 test("DeepSeek includeContent requests native page content and maps inlineContent", () => withHome({ deepseekApiKey: "ds-key" }, (home) => {
 	const output = runChild(`

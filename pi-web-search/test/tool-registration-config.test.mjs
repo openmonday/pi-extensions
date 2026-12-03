@@ -85,7 +85,7 @@ test("default public execution tool definitions retain their compatibility hashe
 	// Without source_check or an authFetch profile: no source_check tool, no fetch_content auth
 	// parameter, and get_search_content names only web_search and fetch_content.
 	assert.deepEqual(definitionHashes({}), {
-		web_search: "4612c7598afd59b6dd45495dbea4ba5889d7637976b18543908ab858c35892f1",
+		web_search: "e636bfe971aa13bcf045cf5cc01a50a731da72e5f95a872f9962d96f47621172",
 		fetch_content: "78861819dc8d28b22f632f5c886014c0c6136e2a66764557f3fb2a3cfdac94c3",
 		get_search_content: "7160959240aff07b986ab717e30adf7e68900c4fc95bd32c60b18794abc61a4b",
 	});
@@ -93,7 +93,7 @@ test("default public execution tool definitions retain their compatibility hashe
 
 test("opting into source_check and authFetch keeps fetch_content.auth and source_check hashes stable", () => {
 	assert.deepEqual(definitionHashes({ tools: { sourceCheck: { enabled: true } }, authFetch: { work: ["example.com"] } }), {
-		web_search: "4612c7598afd59b6dd45495dbea4ba5889d7637976b18543908ab858c35892f1",
+		web_search: "e636bfe971aa13bcf045cf5cc01a50a731da72e5f95a872f9962d96f47621172",
 		source_check: "c8d6b05a95eedb6094a47ce43cf3d9316c8f6fca454b49acf36c3eeecd416762",
 		fetch_content: "9891bb53013ef935a9515902c998c1660c580ce0dcdfa7f25404f75b19929547",
 		get_search_content: "0671f28d0815f76acaa0afc5267aac8686ea4eaa46978f35bcd674ee6446f30a",
@@ -141,13 +141,6 @@ test("source_check is opt-in and follows the legacy webSearch.enabled shorthand 
 	assert.equal(registeredTool({}, "get_search_content").description, "Page through or search stored content from web_search or fetch_content by responseId.");
 });
 
-test("command registration gates default to enabled", () => {
-	assert.deepEqual(registeredCommandNames({}), ["websearch", "curator", "google-account", "search"]);
-	assert.deepEqual(registeredCommandNames({
-		commands: { websearch: { enabled: false }, search: { enabled: false } },
-	}), ["curator", "google-account"]);
-});
-
 test("fetch_content schema exposes auth profile opt-in", () => {
 	assert.equal(registeredTool({}, "fetch_content").parameters.properties.auth, undefined);
 	assert.equal(registeredTool({ authFetch: {} }, "fetch_content").parameters.properties.auth, undefined);
@@ -169,33 +162,6 @@ test("registered tools do not advertise disabled get_search_content", () => {
 	assert.match(fetchTool.description, /retrieval tool is not registered/);
 	assert.doesNotMatch(registeredTool({ tools: { getSearchContent: { enabled: false } } }, "web_search").description, /get_search_content/);
 	assert.match(registeredTool({ toolNames: { getSearchContent: "open_content" } }, "web_search").description, /retrieval with open_content /);
-});
-
-test("web activity shortcut renders through the supported string-array API", async () => {
-	const shortcuts = [];
-	initializeExtension({
-		registerTool() {},
-		registerCommand() {},
-		registerShortcut(name, shortcut) { shortcuts.push({ name, shortcut }); },
-		on() {},
-	});
-
-	const activityShortcut = shortcuts.find(({ shortcut }) => shortcut.description === "Toggle web search activity");
-	assert.ok(activityShortcut, "activity shortcut was not registered");
-	const widgets = [];
-	const ctx = {
-		ui: {
-			theme: { fg: (_color, text) => text },
-			setWidget(key, content) { widgets.push({ key, content }); },
-		},
-	};
-
-	await activityShortcut.shortcut.handler(ctx);
-	assert.equal(widgets[0].key, "web-activity");
-	assert.ok(Array.isArray(widgets[0].content), "activity widget content must be a string array");
-	assert.ok(widgets[0].content.length > 0);
-
-	await activityShortcut.shortcut.handler(ctx);
 });
 
 test("tool names can be configured without changing defaults", () => {
@@ -239,7 +205,7 @@ test("webSearch.enabled false registers only fetch tools and ignores disabled-na
 
 test("README documents registration gates and toolNames", () => {
 	assert.match(readmeSrc, /"tools": \{/);
-	assert.match(readmeSrc, /"commands": \{/);
-	assert.match(readmeSrc, /Pi restart is required for tool and command registration changes/);
+	assert.doesNotMatch(readmeSrc, /"commands": \{/);
+	assert.match(readmeSrc, /Pi restart is required for tool registration changes/);
 	assert.match(readmeSrc, /`toolNames` can opt into alternate public tool names/);
 });

@@ -7,7 +7,6 @@ import { test } from "node:test";
 
 const ceramicModuleUrl = new URL("../src/providers/ceramic.ts", import.meta.url).href;
 const searchModuleUrl = new URL("../src/search/router.ts", import.meta.url).href;
-const curatorPageModuleUrl = new URL("../src/curator/curator-page.ts", import.meta.url).href;
 
 async function withHome(config, run) {
 	const home = await mkdtemp(join(tmpdir(), "pi-web-search-ceramic-"));
@@ -139,7 +138,7 @@ test("Ceramic is selectable explicitly but excluded from auto and provider all",
 	assert.equal(output.calls.filter(url => url.startsWith("https://api.ceramic.ai/")).length, 1);
 }));
 
-test("Ceramic reports API errors redacted, rejects malformed envelopes, and appears in the Curator", async () => {
+test("Ceramic reports API errors redacted, rejects malformed envelopes", async () => {
 	await withHome({ ceramicApiKey: "ceramic-secret" }, (home) => {
 		const errors = runChild(`
 			const responses = [
@@ -162,10 +161,4 @@ test("Ceramic reports API errors redacted, rejects malformed envelopes, and appe
 		assert.match(json, /Ceramic returned invalid JSON/);
 	});
 
-	const { generateCuratorPage } = await import(curatorPageModuleUrl);
-	const available = new Proxy({ all: false, ceramic: true }, { get: (target, property) => target[property] ?? false });
-	const page = generateCuratorPage(["query"], "token", 20, available, "ceramic", "ceramic", [], null);
-	assert.match(page, /data-provider="ceramic"/);
-	assert.match(page, />Ceramic<\/button>/);
-	assert.match(page, /provider === "ceramic"\) return "Ceramic"/);
 });

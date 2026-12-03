@@ -8,7 +8,6 @@ import { test } from "node:test";
 const valyuModuleUrl = new URL("../src/providers/valyu.ts", import.meta.url).href;
 const serperModuleUrl = new URL("../src/providers/serper.ts", import.meta.url).href;
 const searchModuleUrl = new URL("../src/search/router.ts", import.meta.url).href;
-const curatorPageModuleUrl = new URL("../src/curator/curator-page.ts", import.meta.url).href;
 
 async function createHome(config) {
 	const home = await mkdtemp(join(tmpdir(), "pi-web-search-valyu-serper-"));
@@ -80,21 +79,6 @@ test("Serper maps organic results and reads its environment credential", async (
 	assert.deepEqual(output.result.results, [{ title: "Serper result", url: "https://example.com/serper", snippet: "Google result" }]);
 });
 
-test("Curator page exposes usable Serper and Valyu provider entries", async () => {
-	const { generateCuratorPage } = await import(curatorPageModuleUrl);
-	const available = {
-		all: false, openai: false, brave: false, parallel: false, tinyfish: false, search1api: false, searchinfinity: false,
-		querit: false, tavily: false, firecrawl: false, jina: false, serpdive: false, kagi: false, bocha: false, ollama: false,
-		searxng: false, duckduckgo: false, perplexity: false, exa: false, gemini: false, kimi: false, anysearch: false, xai: false,
-		brightdata: false, serpbase: false, serper: true, valyu: true,
-	};
-	const page = generateCuratorPage(["query"], "session-token", 20, available, "serper", "valyu", [], null);
-	assert.match(page, /data-provider="serper"/);
-	assert.match(page, />Serper<\/button>/);
-	assert.match(page, /data-provider="valyu"/);
-	assert.match(page, />Valyu<\/button>/);
-	assert.match(page, /"serpbase", "serpapi", "serper", "serply", "valyu"/);
-});
 
 test("Valyu maps domain and recency filters to documented request fields", async () => {
 	const home = await createHome({ valyuApiKey: "valyu-test-key" });

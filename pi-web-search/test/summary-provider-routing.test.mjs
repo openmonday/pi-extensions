@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
-import { generateSummaryDraft } from "../src/curator/summary-review.ts";
+import { generateSummaryDraft } from "../src/summary/summary-review.ts";
 
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 const testAgentDir = await mkdtemp(join(tmpdir(), "pi-web-search-provider-summary-"));

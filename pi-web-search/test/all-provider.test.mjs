@@ -6,7 +6,6 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 
 const searchModuleUrl = new URL("../src/search/router.ts", import.meta.url).href;
-const curatorPageModuleUrl = new URL("../src/curator/curator-page.ts", import.meta.url).href;
 
 function runChild(script, env = {}) {
 	const childEnv = { ...process.env };
@@ -318,73 +317,8 @@ test('provider arrays reject empty, duplicate, and aggregate entries', async () 
 	assert.throws(() => normalizeSearchProviderSelection(["all"]), /contains an invalid provider: all/);
 });
 
-test('"all" is a Curator provider but remains invalid inside sequential searchRouting', async () => {
-	const { generateCuratorPage } = await import(curatorPageModuleUrl);
-	const page = generateCuratorPage(
-		["combined query"],
-		"session-token",
-		20,
-		{
-			all: true,
-			openai: false,
-			brave: true,
-			parallel: false,
-			tinyfish: true,
-			search1api: false,
-			searchinfinity: false,
-			querit: false,
-			tavily: false,
-			serpdive: false,
-			searxng: false,
-			perplexity: false,
-			exa: true,
-			gemini: false,
-			kimi: false,
-			anysearch: true,
-		},
-		"all",
-		"all",
-		[],
-		null,
-	);
-	assert.match(page, /data-provider="all"/);
-	assert.match(page, />All<\/button>/);
-	assert.match(page, /provider-tag\.provider-all/);
-	assert.match(page, /function applySearchResponseEntries/);
-	assert.match(page, /data\.slotIndex/);
-	assert.match(page, /var idleSec = searchesDone \? Math\.floor/,
-		"curator timeout must not start while initial provider searches are still running");
 
-	const geminiWebOnlyPage = generateCuratorPage(
-		["gemini web only"],
-		"session-token",
-		20,
-		{
-			all: false,
-			openai: false,
-			brave: false,
-			parallel: false,
-			tinyfish: false,
-			search1api: false,
-			searchinfinity: false,
-			querit: false,
-			tavily: false,
-			serpdive: false,
-			searxng: false,
-			perplexity: false,
-			exa: false,
-			gemini: true,
-			kimi: false,
-			anysearch: false,
-		},
-		"gemini",
-		"gemini",
-		[],
-		null,
-	);
-	assert.doesNotMatch(geminiWebOnlyPage, /data-provider="all"/);
-	assert.match(geminiWebOnlyPage, /data-provider="gemini"/);
-
+test('"all" remains invalid inside sequential searchRouting', async () => {
 	const home = await mkdtemp(join(tmpdir(), "pi-web-search-all-routing-"));
 	await writeFile(join(home, "web-search.json"), JSON.stringify({
 		searchRouting: { providers: ["all"], fallbackOn: ["network"] },

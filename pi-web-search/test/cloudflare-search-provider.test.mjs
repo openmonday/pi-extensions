@@ -160,7 +160,7 @@ test("Cloudflare quota failures fall back through searchRouting", async () => {
 	assert.equal(output, "ceramic");
 });
 
-test("Cloudflare is explicit-only and appears in the Curator", async () => {
+test("Cloudflare is explicit-only", async () => {
 	const output = await child({ ...CREDENTIALS, webSearch: { allowedProviders: ["cloudflare", "exa"] } }, `
 		globalThis.fetch = async url => String(url) === ${JSON.stringify(SEARCH)}
 			? ${ok(["https://example.com"])}
@@ -173,9 +173,4 @@ test("Cloudflare is explicit-only and appears in the Curator", async () => {
 	`);
 	assert.deepEqual(output, { explicit: "cloudflare", auto: "exa", all: ["exa"] });
 
-	const { generateCuratorPage } = await import(new URL("../src/curator/curator-page.ts", import.meta.url).href);
-	const available = new Proxy({ all: false, cloudflare: true }, { get: (target, property) => target[property] ?? false });
-	const page = generateCuratorPage(["query"], "token", 20, available, "cloudflare", "cloudflare", [], null);
-	assert.match(page, /data-provider="cloudflare"/);
-	assert.match(page, />Cloudflare<\/button>/);
 });

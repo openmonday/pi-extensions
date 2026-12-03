@@ -7,7 +7,6 @@ import { test } from "node:test";
 
 const sofyaModuleUrl = new URL("../src/providers/sofya.ts", import.meta.url).href;
 const searchModuleUrl = new URL("../src/search/router.ts", import.meta.url).href;
-const curatorPageModuleUrl = new URL("../src/curator/curator-page.ts", import.meta.url).href;
 const SEARCH_URL = "https://sofya.co/v1/search";
 
 async function createHome(config = {}) {
@@ -399,7 +398,7 @@ test("Sofya redacts the resolved credential in JSON error envelopes and rejects 
 	}
 });
 
-test("Sofya redacts API errors and appears in the Curator", async () => {
+test("Sofya redacts API errors", async () => {
 	const home = await createHome({ sofyaApiKey: "sofya-secret" });
 	const child = runChild(`
 		globalThis.fetch = async () => new Response(JSON.stringify({ detail: "Invalid API key sofya-secret." }), { status: 401 });
@@ -411,13 +410,6 @@ test("Sofya redacts API errors and appears in the Curator", async () => {
 	assert.match(output.error, /^Error: Sofya error 401: \{"detail":"Invalid API key \[redacted\]\."\}$/);
 	assert.doesNotMatch(output.error, /sofya-secret/);
 
-	const { generateCuratorPage } = await import(curatorPageModuleUrl);
-	const available = new Proxy({ all: false, sofya: true }, { get: (target, property) => target[property] ?? false });
-	const page = generateCuratorPage(["query"], "token", 20, available, "sofya", "sofya", [], null);
-	assert.match(page, /data-provider="sofya"/);
-	assert.match(page, />Sofya<\/button>/);
-	assert.match(page, /provider === "sofya"\) return "Sofya"/);
-	assert.match(page, /var providers = \[[^\]]*"sofya"[^\]]*\]/);
 	await rm(home, { recursive: true, force: true });
 });
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const summaryUrl = new URL("../src/curator/summary-review.ts", import.meta.url).href;
+const summaryUrl = new URL("../src/summary/summary-review.ts", import.meta.url).href;
 
 test("custom summary instructions are appended to the Requirements section", async () => {
 	const { buildSummaryPrompt } = await import(summaryUrl);
@@ -23,7 +23,7 @@ test("absent, non-string, and blank instructions keep the default prompt unchang
 	assert.equal(buildSummaryPrompt([], undefined, 42), baseline);
 });
 
-test("instructions and curator feedback coexist", async () => {
+test("instructions and feedback coexist", async () => {
 	const { buildSummaryPrompt } = await import(summaryUrl);
 	const prompt = buildSummaryPrompt([], "focus on pricing", "- List EVERY source URL found.");
 	assert.ok(prompt.includes("focus on pricing"));

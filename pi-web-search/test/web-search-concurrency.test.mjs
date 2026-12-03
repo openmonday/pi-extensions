@@ -11,8 +11,6 @@ test("web_search bounds batch concurrency and preserves query order", async () =
 	const home = await mkdtemp(join(tmpdir(), "pi-web-search-concurrency-"));
 	await writeFile(join(home, "web-search.json"), JSON.stringify({
 		xcrawlApiKey: "xc-test-key",
-		autoOpenBrowser: false,
-		curatorTimeoutSeconds: 1,
 	}) + "\n", "utf8");
 	const childEnv = { ...process.env, PI_CODING_AGENT_DIR: home };
 	for (const key of [
@@ -59,32 +57,8 @@ test("web_search bounds batch concurrency and preserves query order", async () =
 			);
 			const raw = { maxActive, started, completed, updates, text: rawResult.content[0].text };
 
-			active = 0;
-			maxActive = 0;
-			started = [];
-			completed = [];
-			const curatedResult = await webSearch.execute(
-				"curator-concurrency-test",
-				{ queries: ["q1", "q2", "q3", "q4", "q5"], provider: "xcrawl", workflow: "summary-review" },
-				undefined,
-				undefined,
-				{
-					hasUI: true,
-					model: undefined,
-					modelRegistry: { getAvailable() { return []; }, find() { return undefined; } },
-					cwd: process.cwd(),
-					isProjectTrusted() { return true; },
-					ui: { notify() {} },
-				},
-			);
-			const curated = {
-				maxActive,
-				started,
-				completed,
-				queries: curatedResult.details.curatedQueries.map(entry => entry.query),
-			};
 			const queriesDescription = webSearch.parameters.properties.queries.description;
-			console.log(JSON.stringify({ raw, curated, queriesDescription }));
+			console.log(JSON.stringify({ raw, queriesDescription }));
 		`,
 		encoding: "utf8",
 		env: childEnv,
@@ -92,7 +66,7 @@ test("web_search bounds batch concurrency and preserves query order", async () =
 	});
 
 	assert.equal(child.status, 0, child.stderr);
-	const { raw, curated, queriesDescription } = JSON.parse(child.stdout.trim());
+	const { raw, queriesDescription } = JSON.parse(child.stdout.trim());
 	assert.equal(raw.maxActive, 3);
 	assert.deepEqual(raw.started, ["q1", "q2", "q3", "q4", "q5"]);
 	assert.notDeepEqual(raw.completed, raw.started);
@@ -103,9 +77,5 @@ test("web_search bounds batch concurrency and preserves query order", async () =
 		previous = position;
 	}
 	assert.equal(raw.updates.at(-1).progress, 1);
-	assert.equal(curated.maxActive, 3);
-	assert.deepEqual(curated.started, raw.started);
-	assert.notDeepEqual(curated.completed, curated.started);
-	assert.deepEqual(curated.queries, raw.started);
 	assert.match(queriesDescription, /concurrently \(up to three at a time\)/);
 });

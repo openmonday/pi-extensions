@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { after, beforeEach, test } from "node:test";
 
 // web_search calls a codemode script makes (tool_call with parentToolCallId) must not
-// curate or fetch in the background (issue #516). Only global fetch is mocked.
+// summarize or fetch in the background (issue #516). Only global fetch is mocked.
 const originalFetch = globalThis.fetch;
 const originalEnv = { ...process.env };
 const root = await mkdtemp(join(tmpdir(), "pi-codemode-nested-"));
@@ -14,7 +14,7 @@ process.env.PI_CODING_AGENT_DIR = root;
 process.env.BRAVE_API_KEY = "codemode-nested-key";
 delete process.env.BRAVE_BASE_URL;
 await writeFile(join(root, "web-search.json"), JSON.stringify({
-	workflow: "summary-review",
+	workflow: "auto-summary",
 	fetchRouting: { providers: ["http"] },
 }));
 
@@ -64,13 +64,13 @@ async function runNested(toolCallId, params) {
 	return searchTool.execute(toolCallId, params);
 }
 
-test("a nested web_search ignores the configured summary-review workflow", async () => {
+test("a nested web_search ignores the configured auto-summary workflow", async () => {
 	const nested = await runNested("script/1", { query: "alpha", provider: "brave" });
 	assert.notEqual(nested.isError, true);
 	assert.equal(nested.structuredContent.queries[0].results[0].url, pageUrl);
 
-	// Without the nested marker, the same config still asks to curate; with no
-	// extension context that ends in an error instead of opening a browser.
+	// Without the nested marker, the same config still asks to summarize; with no
+	// extension context that ends in an error.
 	const topLevel = await searchTool.execute("script/1", { query: "alpha", provider: "brave" });
 	assert.equal(topLevel.details.error, "Missing extension context");
 });

@@ -7,7 +7,6 @@ import { test } from "node:test";
 
 const cloroModuleUrl = new URL("../src/providers/cloro.ts", import.meta.url).href;
 const searchModuleUrl = new URL("../src/search/router.ts", import.meta.url).href;
-const curatorPageModuleUrl = new URL("../src/curator/curator-page.ts", import.meta.url).href;
 const SEARCH_URL = "https://api.cloro.dev/v1/monitor/google";
 const AIMODE_URL = "https://api.cloro.dev/v1/monitor/aimode";
 const BING_AIMODE_URL = "https://api.cloro.dev/v1/monitor/bing/aimode";
@@ -638,7 +637,7 @@ test("cloro redacts the resolved credential in JSON error envelopes and rejects 
 	}
 });
 
-test("cloro redacts API errors and appears in the Curator", async () => {
+test("cloro redacts API errors", async () => {
 	const home = await createHome({ cloroApiKey: "cloro-secret" });
 	const child = runChild(`
 		globalThis.fetch = async () => new Response(JSON.stringify({ error: "Invalid API key cloro-secret." }), { status: 401 });
@@ -650,13 +649,6 @@ test("cloro redacts API errors and appears in the Curator", async () => {
 	assert.match(output.error, /^Error: cloro error 401: \{"error":"Invalid API key \[redacted\]\."\}$/);
 	assert.doesNotMatch(output.error, /cloro-secret/);
 
-	const { generateCuratorPage } = await import(curatorPageModuleUrl);
-	const available = new Proxy({ all: false, cloro: true }, { get: (target, property) => target[property] ?? false });
-	const page = generateCuratorPage(["query"], "token", 20, available, "cloro", "cloro", [], null);
-	assert.match(page, /data-provider="cloro"/);
-	assert.match(page, />cloro<\/button>/);
-	assert.match(page, /provider === "cloro"\) return "cloro"/);
-	assert.match(page, /var providers = \[[^\]]*"cloro"[^\]]*\]/);
 	await rm(home, { recursive: true, force: true });
 });
 

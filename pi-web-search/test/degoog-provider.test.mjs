@@ -7,7 +7,6 @@ import { test } from "node:test";
 
 const degoogModuleUrl = new URL("../src/providers/degoog.ts", import.meta.url).href;
 const searchModuleUrl = new URL("../src/search/router.ts", import.meta.url).href;
-const curatorPageModuleUrl = new URL("../src/curator/curator-page.ts", import.meta.url).href;
 const activityModuleUrl = new URL("../src/shared/activity.ts", import.meta.url).href;
 
 async function createHome(config = {}) {
@@ -251,7 +250,7 @@ test("degoog transient failures fall through configured routing", async () => {
 	}
 });
 
-test("degoog is env-overridable and appears in the Curator", async () => {
+test("degoog is env-overridable", async () => {
 	const home = await createHome({});
 	try {
 		const child = runChild(`
@@ -283,12 +282,6 @@ test("degoog is env-overridable and appears in the Curator", async () => {
 		await rm(home, { recursive: true, force: true });
 	}
 
-	const { generateCuratorPage } = await import(curatorPageModuleUrl);
-	const available = new Proxy({ all: false, degoog: true }, { get: (target, property) => target[property] ?? false });
-	const page = generateCuratorPage(["query"], "token", 20, available, "degoog", "degoog", [], null);
-	assert.match(page, /data-provider="degoog"/);
-	assert.match(page, />degoog<\/button>/);
-	assert.match(page, /provider === "degoog"\) return "degoog"/);
 });
 
 test("degoog groups multi-domain clauses, drops unusable links, and deduplicates", async () => {

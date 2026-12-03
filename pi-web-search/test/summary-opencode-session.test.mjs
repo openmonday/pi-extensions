@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
-import { generateSummaryDraft } from "../src/curator/summary-review.ts";
+import { generateSummaryDraft } from "../src/summary/summary-review.ts";
 
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 const agentDir = await mkdtemp(join(tmpdir(), "pi-summary-opencode-"));
@@ -103,7 +103,7 @@ test("summary completion omits the session id when the session has none", async 
 });
 
 test("thinking summary completion passes the session id", () => {
-	const summaryUrl = new URL("../src/curator/summary-review.ts", import.meta.url).href;
+	const summaryUrl = new URL("../src/summary/summary-review.ts", import.meta.url).href;
 	const child = spawnSync(process.execPath, ["--input-type=module"], {
 		encoding: "utf8",
 		timeout: 10_000,

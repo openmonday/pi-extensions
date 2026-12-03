@@ -213,7 +213,7 @@ async function builtBinDir() {
 	await mkdir(modules);
 	// npm workspaces may hoist runtime dependencies to the parent node_modules.
 	for (const source of [join(repoRoot, "node_modules"), join(repoRoot, "..", "node_modules")]) {
-		for (const entry of await readdir(source)) {
+		for (const entry of await readdir(source).catch(error => (error.code === "ENOENT" ? [] : Promise.reject(error)))) {
 			if (entry === "typebox" || entry === "@earendil-works" || entry.startsWith(".")) continue;
 			try { await symlink(join(source, entry), join(modules, entry)); }
 			catch (error) { if (error.code !== "EEXIST") throw error; }

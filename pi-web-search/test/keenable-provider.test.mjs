@@ -7,7 +7,6 @@ import { test } from "node:test";
 
 const keenableModuleUrl = new URL("../src/providers/keenable.ts", import.meta.url).href;
 const searchModuleUrl = new URL("../src/search/router.ts", import.meta.url).href;
-const curatorPageModuleUrl = new URL("../src/curator/curator-page.ts", import.meta.url).href;
 
 async function createHome(config = {}) {
 	const home = await mkdtemp(join(tmpdir(), "pi-web-search-keenable-"));
@@ -230,7 +229,7 @@ test("Keenable strips the key on cross-origin redirects", async () => {
 	}
 });
 
-test("Keenable rejects malformed envelopes, redacts API errors, and appears in the Curator", async () => {
+test("Keenable rejects malformed envelopes, redacts API errors", async () => {
 	const home = await createHome({ keenableApiKey: "keenable-secret" });
 	try {
 		const child = runChild(`
@@ -257,10 +256,4 @@ test("Keenable rejects malformed envelopes, redacts API errors, and appears in t
 		await rm(home, { recursive: true, force: true });
 	}
 
-	const { generateCuratorPage } = await import(curatorPageModuleUrl);
-	const available = new Proxy({ all: false, keenable: true }, { get: (target, property) => target[property] ?? false });
-	const page = generateCuratorPage(["query"], "token", 20, available, "keenable", "keenable", [], null);
-	assert.match(page, /data-provider="keenable"/);
-	assert.match(page, />Keenable<\/button>/);
-	assert.match(page, /provider === "keenable"\) return "Keenable"/);
 });

@@ -7,7 +7,6 @@ import { test } from "node:test";
 
 const searchapiModuleUrl = new URL("../src/providers/searchapi.ts", import.meta.url).href;
 const searchModuleUrl = new URL("../src/search/router.ts", import.meta.url).href;
-const curatorPageModuleUrl = new URL("../src/curator/curator-page.ts", import.meta.url).href;
 const SEARCH_URL = "https://www.searchapi.io/api/v1/search";
 
 async function createHome(config = {}) {
@@ -396,7 +395,7 @@ test("SearchApi redacts the resolved credential in JSON error envelopes and reje
 	}
 });
 
-test("SearchApi redacts API errors and appears in the Curator", async () => {
+test("SearchApi redacts API errors", async () => {
 	const home = await createHome({ searchapiApiKey: "searchapi-secret" });
 	const child = runChild(`
 		globalThis.fetch = async () => new Response(JSON.stringify({ error: "Invalid API key searchapi-secret." }), { status: 401 });
@@ -408,13 +407,6 @@ test("SearchApi redacts API errors and appears in the Curator", async () => {
 	assert.match(output.error, /^Error: SearchApi error 401: \{"error":"Invalid API key \[redacted\]\."\}$/);
 	assert.doesNotMatch(output.error, /searchapi-secret/);
 
-	const { generateCuratorPage } = await import(curatorPageModuleUrl);
-	const available = new Proxy({ all: false, searchapi: true }, { get: (target, property) => target[property] ?? false });
-	const page = generateCuratorPage(["query"], "token", 20, available, "searchapi", "searchapi", [], null);
-	assert.match(page, /data-provider="searchapi"/);
-	assert.match(page, />SearchApi<\/button>/);
-	assert.match(page, /provider === "searchapi"\) return "SearchApi"/);
-	assert.match(page, /var providers = \[[^\]]*"searchapi"[^\]]*\]/);
 	await rm(home, { recursive: true, force: true });
 });
 

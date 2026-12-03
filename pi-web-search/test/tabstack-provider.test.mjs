@@ -211,11 +211,3 @@ test("fetch_content uses Tabstack only when listed in fetchRouting.providers wit
 	assert.ok(!notAllowed.calls.includes(EXTRACT));
 });
 
-test("curator page exposes Tabstack as a provider", async () => {
-	const output = await child({}, `
-		const { generateCuratorPage } = await import(${moduleUrl("curator-page")});
-		const page = generateCuratorPage(["q"], "token", 20, { all: false, tabstack: true }, "tabstack", "tabstack", [], null);
-		console.log(JSON.stringify({ button: page.includes('data-provider="tabstack"'), label: page.includes(">Tabstack</button>"), tag: page.includes("provider-tag.provider-tabstack") }));
-	`);
-	assert.deepEqual(output, { button: true, label: true, tag: true });
-});

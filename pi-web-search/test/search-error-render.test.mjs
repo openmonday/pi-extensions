@@ -3,8 +3,8 @@
 // BEFORE the fix, web_search renderResult early-returned a SINGLE line on the
 // error/cancel path (before the collapsed/expanded branch), so Ctrl+O flipped
 // `expanded` with zero visible effect and discarded the partial results. This
-// test pins the new behavior: the error/cancel path produces a rich, EXPANDABLE
-// plan (>1 line, with diagnostics + a "ctrl+o to expand" hint), routed through
+// test pins the new behavior: errors with extra detail produce an EXPANDABLE
+// plan (>1 line, with a "ctrl+o to expand" hint), routed through
 // the dep-free buildSearchErrorPlan() that index.ts.renderResult delegates to.
 //
 // Runner: node --test (matches the package's existing .test.mjs convention).
@@ -16,62 +16,6 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import { buildSearchErrorPlan } from "../src/tools/render-search-error.ts";
-
-// --- fixture: a stale cancel with partial results, mirroring the user's report
-// ("Search curation cancelled (stale)" with 2/3 queries done, one errored,
-//  browser never connected). ---
-const staleCancel = {
-	error: "Search curation cancelled (stale).",
-	cancelled: true,
-	cancelReason: "stale",
-	browserConnected: false,
-	lastHeartbeatAgeMs: 31200,
-	queryCount: 3,
-	cancelledQueries: [
-		{ query: "z.ai API usage endpoint coding plan credits", provider: "perplexity", error: null, resultCount: 5 },
-		{ query: "z.ai GLM coding plan API key usage limits", provider: "perplexity", error: "Connection error", resultCount: 0 },
-	],
-};
-
-test("cancel/error path is NOT a dead-end single line: expanded plan has >1 line", () => {
-	const plan = buildSearchErrorPlan(staleCancel);
-	assert.notEqual(plan, null, "a cancelled result must produce a plan, not null");
-	const expanded = plan.expanded.join("\n");
-	// The dead-end was exactly ONE line. Pin that the expanded view is rich.
-	assert.ok(plan.expanded.length > 1, `expanded must be >1 line, got ${plan.expanded.length}`);
-	assert.match(expanded, /Search curation cancelled \(stale\)/);
-});
-
-test("expanded plan surfaces the diagnostics that were previously discarded", () => {
-	const plan = buildSearchErrorPlan(staleCancel);
-	const expanded = plan.expanded.join("\n");
-	// cancel reason
-	assert.match(expanded, /cancel reason\s*:\s*stale/);
-	// browser state — the #1 stale cause, previously invisible
-	assert.match(expanded, /browser\s*:\s*never connected/);
-	// query progress (2 of 3 done)
-	assert.match(expanded, /queries started\s*:\s*3/);
-	assert.match(expanded, /queries done\s*:\s*2/);
-	// per-query results: the completed one (with source count) AND the errored one
-	assert.match(expanded, /z\.ai API usage endpoint/);
-	assert.match(expanded, /5 sources/);
-	assert.match(expanded, /\[err\]/);
-	assert.match(expanded, /Connection error/);
-});
-
-test("collapsed view is a short summary WITH a ctrl+o expand hint (Ctrl+O now does something)", () => {
-	const plan = buildSearchErrorPlan(staleCancel);
-	// collapsed preview summarizes progress + browser state
-	const collapsed = plan.collapsed.join("\n");
-	assert.match(collapsed, /2\/3 queries completed/);
-	assert.match(collapsed, /browser never connected/);
-	// THE fix signal: an expand hint exists (the old single-line return had none,
-	// so Ctrl+O did nothing). Mutation: dropping the hint fails here.
-	assert.equal(typeof plan.expandHint, "string");
-	assert.match(plan.expandHint, /ctrl\+o to expand/i, "expand hint must mention ctrl+o");
-	// and the hint correctly counts the hidden lines
-	assert.match(plan.expandHint, /\d+ more lines/);
-});
 
 test("plain (non-cancel) error stays a clean single line — no diagnostic noise", () => {
 	// A bare argument error has nothing to diagnose; it must NOT sprout fake
@@ -140,10 +84,6 @@ test("index.ts imports buildSearchErrorPlan and wires it into the web_search err
 	// The web_search renderResult error branch must call buildSearchErrorPlan.
 	// (Mutation: reverting renderResult to `return new Text(error...)` drops this.)
 	assert.match(indexSrc, /buildSearchErrorPlan\(details as SearchErrorDetails\)/);
-	// buildCurationCancelledReturn must now carry partial diagnostics into details
-	// (mutation: dropping the partial arg reverts to the discarded-results bug).
-	assert.match(indexSrc, /buildCurationCancelledReturn\(reason, \{/);
-	assert.match(indexSrc, /cancelledQueries/);
 	// the 2 other tools must also delegate to buildSearchErrorPlan (mutation-proof:
 	// reverting any of them to the bare single-line drops its buildSearchErrorPlan call).
 	// Count call sites: web_search + fetch_content + get_search_content = 3.

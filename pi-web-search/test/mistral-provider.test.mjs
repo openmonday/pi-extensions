@@ -7,7 +7,6 @@ import { test } from "node:test";
 
 const mistralModuleUrl = new URL("../src/providers/mistral-search.ts", import.meta.url).href;
 const searchModuleUrl = new URL("../src/search/router.ts", import.meta.url).href;
-const curatorPageModuleUrl = new URL("../src/curator/curator-page.ts", import.meta.url).href;
 
 async function createHome(config) {
 	const home = await mkdtemp(join(tmpdir(), "pi-web-search-mistral-"));
@@ -308,42 +307,3 @@ test("Mistral is excluded from zero-config auto and provider all", async () => {
 	assert.doesNotMatch(output.autoError, /Mistral/);
 });
 
-test("Curator page exposes Mistral as an available manual provider", async () => {
-	const { generateCuratorPage } = await import(curatorPageModuleUrl);
-	const available = {
-		all: false,
-		openai: false,
-		brave: false,
-		parallel: false,
-		"parallel-mcp": false,
-		tinyfish: false,
-		search1api: false,
-		searchinfinity: false,
-		querit: false,
-		tavily: false,
-		firecrawl: false,
-		jina: false,
-		serpdive: false,
-		kagi: false,
-		bocha: false,
-		ollama: false,
-		searxng: false,
-		duckduckgo: false,
-		perplexity: false,
-		exa: false,
-		gemini: false,
-		kimi: false,
-		anysearch: false,
-		xcrawl: false,
-		xai: false,
-		mistral: true,
-		brightdata: false,
-		serpbase: false,
-		serper: false,
-		valyu: false,
-	};
-	const page = generateCuratorPage(["query"], "token", 20, available, "mistral", "mistral", [], null);
-	assert.match(page, /data-provider="mistral"/);
-	assert.match(page, />Mistral<\/button>/);
-	assert.match(page, /provider === "mistral"\) return "Mistral"/);
-});

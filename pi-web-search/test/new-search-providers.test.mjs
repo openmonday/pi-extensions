@@ -7,7 +7,6 @@ import { test } from "node:test";
 
 const kagiModuleUrl = new URL("../src/providers/kagi.ts", import.meta.url).href;
 const bochaModuleUrl = new URL("../src/providers/bocha.ts", import.meta.url).href;
-const curatorPageModuleUrl = new URL("../src/curator/curator-page.ts", import.meta.url).href;
 const ollamaModuleUrl = new URL("../src/providers/ollama.ts", import.meta.url).href;
 const searchModuleUrl = new URL("../src/search/router.ts", import.meta.url).href;
 const serpbaseModuleUrl = new URL("../src/providers/serpbase.ts", import.meta.url).href;
@@ -170,25 +169,3 @@ test("Bocha search filters domains and closes activity on API errors", async () 
 	assert.doesNotMatch(output.errorActivity.error, /bocha-test-key/);
 });
 
-test("Curator page exposes Bocha as a manual provider", async () => {
-	const { generateCuratorPage } = await import(curatorPageModuleUrl);
-	const page = generateCuratorPage(
-		["bocha query"],
-		"session-token",
-		20,
-		{
-			all: false, openai: false, brave: false, parallel: false, tinyfish: false, search1api: false,
-			searchinfinity: false, querit: false, tavily: false, jina: false, serpdive: false, kagi: false,
-			bocha: true, ollama: false, searxng: false, duckduckgo: false, perplexity: false, exa: false,
-			gemini: false, kimi: false, anysearch: false, xai: false, brightdata: false, serpbase: false,
-		},
-		"bocha",
-		"bocha",
-		[],
-		null,
-	);
-	assert.match(page, /data-provider="bocha"/);
-	assert.match(page, />Bocha<\/button>/);
-	assert.match(page, /"bocha"/);
-	assert.match(page, /provider === "bocha"\) return "Bocha"/);
-});

@@ -6,14 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { findModelWithProviderRouting } from "../src/curator/summary-model-scope.ts";
-import { generateSummaryDraft, SUMMARY_GENERATION_DEADLINE_MS } from "../src/curator/summary-review.ts";
+import { findModelWithProviderRouting } from "../src/summary/summary-model-scope.ts";
+import { generateSummaryDraft, SUMMARY_GENERATION_DEADLINE_MS } from "../src/summary/summary-review.ts";
 
 const indexUrl = new URL("../src/index.ts", import.meta.url).href;
 const indexSrc = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
 const readmeSrc = readFileSync(new URL("../README.md", import.meta.url), "utf8");
-const summarySrc = readFileSync(new URL("../src/curator/summary-review.ts", import.meta.url), "utf8");
-const queryRewriteSrc = readFileSync(new URL("../src/search/query-rewrite.ts", import.meta.url), "utf8");
+const summarySrc = readFileSync(new URL("../src/summary/summary-review.ts", import.meta.url), "utf8");
 
 function summaryContext(scopedModels = []) {
 	const model = { provider: "anthropic", id: "claude-haiku-4-5" };
@@ -323,7 +322,7 @@ async function summaryGenerationDeadline(config) {
 	}
 }
 
-test("summary generation deadline config defaults, validates, caps, and reaches both workflows", async () => {
+test("summary generation deadline config defaults, validates, caps, and reaches auto-summary", async () => {
 	assert.equal(await summaryGenerationDeadline(undefined), 30_000);
 	assert.equal(await summaryGenerationDeadline({ summaryGenerationDeadlineMs: 150_000 }), 150_000);
 	assert.equal(await summaryGenerationDeadline({ summaryGenerationDeadlineMs: 0 }), 30_000);
@@ -331,8 +330,8 @@ test("summary generation deadline config defaults, validates, caps, and reaches 
 	assert.equal(await summaryGenerationDeadline({ summaryGenerationDeadlineMs: "150000" }), 30_000);
 	assert.equal(await summaryGenerationDeadline({ summaryGenerationDeadlineMs: 600_001 }), 600_000);
 	assert.match(indexSrc, /const MAX_SUMMARY_GENERATION_DEADLINE_MS = 600_000/);
-	assert.match(indexSrc, /generateSummaryDraft\(\s*selectedResults,[\s\S]*?getSummaryGenerationDeadlineMs\(\),\s*getSummaryInstructions\(\),/);
-	assert.equal((indexSrc.match(/getSummaryGenerationDeadlineMs\(\)/g) ?? []).length, 3);
+	assert.match(indexSrc, /generateSummaryDraft\(\s*searchResults,[\s\S]*?getSummaryGenerationDeadlineMs\(\),\s*getSummaryInstructions\(\),/);
+	assert.equal((indexSrc.match(/getSummaryGenerationDeadlineMs\(\)/g) ?? []).length, 2);
 	assert.match(readmeSrc, /"summaryGenerationDeadlineMs": 30000/);
 	assert.match(readmeSrc, /summaryGenerationDeadlineMs.*capped at `600000`/);
 });
@@ -341,12 +340,11 @@ test("summary generation no longer uses catalog fallback or first available mode
 	assert.doesNotMatch(summarySrc, /getModel/);
 	assert.doesNotMatch(indexSrc, /getModel/);
 	assert.match(summarySrc, /findModelWithProviderRouting\(ctx\.modelRegistry, spec\.provider, spec\.id\)/);
-	assert.match(queryRewriteSrc, /findModelWithProviderRouting\(ctx\.modelRegistry, provider, id\)/);
 	assert.doesNotMatch(indexSrc, /defaultSummaryModel = summaryModels\[0\]\.value/);
 	assert.match(indexSrc, /isModelInScope\(model, summaryContext\.scopedModels\)/);
 });
 
-test("summary and query rewrite defaults use the refreshed model order", () => {
+test("summary defaults use the refreshed model order", () => {
 	for (const src of [summarySrc, indexSrc]) {
 		assert(src.indexOf('id: "claude-haiku-4-5"') < src.indexOf('id: "gpt-5.6-luna"'));
 		assert(src.indexOf('id: "gpt-5.6-luna"') < src.indexOf('id: "gpt-5.6-terra"'));
@@ -355,6 +353,4 @@ test("summary and query rewrite defaults use the refreshed model order", () => {
 		assert(src.indexOf('id: "gpt-5-mini"') < src.indexOf('id: "deepseek-v4-flash"'));
 		assert.doesNotMatch(src, /gpt-5\.3-codex-spark/);
 	}
-	assert.match(queryRewriteSrc, /id: "gpt-5-mini"/);
-	assert.doesNotMatch(queryRewriteSrc, /gpt-4\.1-mini/);
 });

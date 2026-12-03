@@ -26,7 +26,6 @@ export interface SummaryMeta {
 	fallbackUsed: boolean;
 	fallbackReason?: string;
 	phase?: "summary-model" | "deterministic-fallback";
-	edited?: boolean;
 }
 
 export type SummaryGenerationContext = Pick<ExtensionContext, "model" | "modelRegistry" | "sessionManager" | "scopedModels">;
@@ -129,7 +128,7 @@ function buildDeterministicAnswerPreview(answer: string): string {
 function buildDeterministicSummaryLines(results: QueryResultData[]): string[] {
 	if (results.length === 0) {
 		return [
-			"No completed search results were available when the curator session finished.",
+			"No completed search results were available when the search finished.",
 			"",
 			"Sources",
 			"- None",
@@ -192,7 +191,7 @@ export function buildDeterministicSummary(results: QueryResultData[]): { summary
 	const summary = buildDeterministicSummaryLines(results).join("\n").trim();
 	const nonEmptySummary = summary.length > 0
 		? summary
-		: "No completed search results were available when the curator session finished.\n\nSources\n- None";
+		: "No completed search results were available when the search finished.\n\nSources\n- None";
 
 	return {
 		summary: nonEmptySummary,
@@ -203,7 +202,6 @@ export function buildDeterministicSummary(results: QueryResultData[]): { summary
 			fallbackUsed: true,
 			fallbackReason: "deterministic-submit-fallback",
 			phase: "deterministic-fallback",
-			edited: false,
 		},
 	};
 }
@@ -447,7 +445,6 @@ export async function generateSummaryDraft(
 						tokenEstimate: estimateTokens(summary),
 						fallbackUsed: false,
 						phase: "summary-model",
-						edited: false,
 					},
 				};
 			} catch (err) {

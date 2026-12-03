@@ -1,7 +1,7 @@
 // MCP-only tool definitions: names, descriptions, and input schemas for the
 // standalone MCP server. Deliberately independent of the Pi tool schemas in
 // index.ts so MCP changes never touch Pi's provider-facing definitions.
-// Pi-only parameters (workflow/curator, prompt, answerModel, timestamp, frames,
+// Pi-only parameters (workflow, prompt, answerModel, timestamp, frames,
 // model, auth) are not exposed; unknown properties are rejected.
 
 import { Type, type TSchema } from "typebox";

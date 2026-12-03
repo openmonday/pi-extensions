@@ -8,7 +8,6 @@ import { test } from "node:test";
 
 const jinaModuleUrl = new URL("../src/providers/jina-search.ts", import.meta.url).href;
 const searchModuleUrl = new URL("../src/search/router.ts", import.meta.url).href;
-const curatorPageModuleUrl = new URL("../src/curator/curator-page.ts", import.meta.url).href;
 const activityModuleUrl = new URL("../src/shared/activity.ts", import.meta.url).href;
 const readmeUrl = new URL("../README.md", import.meta.url);
 
@@ -419,45 +418,6 @@ test('provider "all" includes configured Jina Search alongside zero-config Exa',
 	assert.match(output.result.answer, /## Jina/);
 });
 
-test("curator page exposes Jina Search as a manual provider", async () => {
-	const { generateCuratorPage } = await import(curatorPageModuleUrl);
-	const page = generateCuratorPage(
-		["jina query"],
-		"session-token",
-		20,
-		{
-			all: false,
-			openai: false,
-			brave: false,
-			parallel: false,
-			tinyfish: false,
-			search1api: false,
-			searchinfinity: false,
-			querit: false,
-			tavily: false,
-			jina: true,
-			serpdive: false,
-			kagi: false,
-			ollama: false,
-			searxng: false,
-			perplexity: false,
-			exa: false,
-			gemini: false,
-			kimi: false,
-			anysearch: false,
-			xai: false,
-			brightdata: false,
-			serpbase: false,
-		},
-		"jina",
-		"jina",
-		[],
-		null,
-	);
-	assert.match(page, /data-provider="jina"/);
-	assert.match(page, />Jina<\/button>/);
-	assert.match(page, /provider-tag\.provider-jina/);
-});
 
 test("README documents Jina Search credentials and routing", async () => {
 	const readme = await readFile(readmeUrl, "utf8");

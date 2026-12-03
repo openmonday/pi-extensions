@@ -7,7 +7,6 @@ import { test } from "node:test";
 
 const youModuleUrl = new URL("../src/providers/you.ts", import.meta.url).href;
 const searchModuleUrl = new URL("../src/search/router.ts", import.meta.url).href;
-const curatorPageModuleUrl = new URL("../src/curator/curator-page.ts", import.meta.url).href;
 const YOU_URL = "https://ydc-index.io/v1/search";
 
 async function createHome(config = {}) {
@@ -97,7 +96,7 @@ test("You.com is explicit-only and routing skips it when no key is configured", 
 	await rm(unconfigured, { recursive: true, force: true });
 });
 
-test("You.com redacts API errors and appears in the Curator", async () => {
+test("You.com redacts API errors", async () => {
 	const home = await createHome({ youApiKey: "you-secret" });
 	const child = runChild(`
 		globalThis.fetch = async () => new Response("invalid you-secret", { status: 401 });
@@ -109,11 +108,5 @@ test("You.com redacts API errors and appears in the Curator", async () => {
 	assert.match(output.error, /You\.com error 401/);
 	assert.doesNotMatch(output.error, /you-secret/);
 
-	const { generateCuratorPage } = await import(curatorPageModuleUrl);
-	const available = new Proxy({ all: false, you: true }, { get: (target, property) => target[property] ?? false });
-	const page = generateCuratorPage(["query"], "token", 20, available, "you", "you", [], null);
-	assert.match(page, /data-provider="you"/);
-	assert.match(page, />You\.com<\/button>/);
-	assert.match(page, /provider === "you"\) return "You\.com"/);
 	await rm(home, { recursive: true, force: true });
 });

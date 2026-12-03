@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildSummaryPrompt } from "../src/curator/summary-review.ts";
+import { buildSummaryPrompt } from "../src/summary/summary-review.ts";
 
 const source = (snippet) => ({ title: "Source", url: "https://example.com/a", snippet });
 

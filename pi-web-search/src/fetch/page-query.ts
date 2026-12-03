@@ -1,8 +1,8 @@
 import type { complete, Api, Message, Model } from "@earendil-works/pi-ai/compat";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { existsSync, readFileSync } from "node:fs";
-import { findModelWithProviderRouting, isModelInScope } from "../curator/summary-model-scope.ts";
-import { resolveThinkingLevel } from "../curator/summary-review.ts";
+import { findModelWithProviderRouting, isModelInScope } from "../summary/summary-model-scope.ts";
+import { resolveThinkingLevel } from "../summary/summary-review.ts";
 import { getWebSearchConfigPath } from "../config/utils.ts";
 import { awaitWithAbort } from "../shared/abortable.ts";
 

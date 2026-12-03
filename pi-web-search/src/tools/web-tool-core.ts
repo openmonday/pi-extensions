@@ -1,12 +1,11 @@
-// Host-neutral execution core for web_search (non-curator path), fetch_content,
+// Host-neutral execution core for web_search, fetch_content,
 // get_search_content, and source_check. The Pi extension (index.ts) and the MCP
 // server both run tools through createWebToolCore; everything that differs per
 // host (session persistence, background notifications, Pi model access) is a
 // WebToolCoreHost hook. This module must stay free of runtime imports from
-// index.ts, curator/summary/activation modules, and @earendil-works/* packages.
+// index.ts, summary/activation modules, and @earendil-works/* packages.
 import { existsSync, readFileSync } from "node:fs";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { KeyId } from "@earendil-works/pi-tui";
 import pLimit from "p-limit";
 import type { ExtractedContent, ExtractOptions } from "../fetch/extract.ts";
 import { normalizeFetchContentParams, type FetchContentParams } from "./fetch-params.ts";
@@ -34,7 +33,7 @@ import {
 	type RecencyFilter,
 	type ResearchArtifact,
 } from "./source-check.ts";
-import type { SummaryMeta } from "../curator/summary-review.ts";
+import type { SummaryMeta } from "../summary/summary-review.ts";
 import type {
 	FetchContentCallParams,
 	FetchContentStructuredContent,
@@ -101,11 +100,7 @@ export interface WebSearchConfig {
 	provider?: unknown;
 	searchProvider?: unknown;
 	workflow?: string;
-	curatorTimeoutSeconds?: unknown;
-	autoOpenBrowser?: unknown;
-	curatorRemote?: unknown;
 	summaryModel?: string;
-	queryRewriteModel?: string;
 	summaryGenerationDeadlineMs?: unknown;
 	summaryInstructions?: unknown;
 	maxInlineContentChars?: unknown;
@@ -120,12 +115,7 @@ export interface WebSearchConfig {
 	tools?: Partial<Record<keyof ToolNames, { enabled?: boolean }>>;
 	toolActivation?: unknown;
 	toolExposure?: unknown;
-	commands?: Partial<Record<"websearch" | "curator" | "search" | "google-account", { enabled?: boolean }>>;
 	toolNames?: Partial<ToolNames>;
-	shortcuts?: {
-		curate?: KeyId;
-		activity?: KeyId;
-	};
 	ssrf?: {
 		/** CIDR ranges exempted from the SSRF guard (e.g. fake-IP proxy ranges). */
 		allowRanges?: string[];
@@ -231,7 +221,7 @@ export function resolveRequestedProvider(requested: unknown): SearchProviderSele
 	return provider;
 }
 
-export function toCuratorProvider(provider: SearchProviderSelection): SearchProvider | undefined {
+export function toResultProvider(provider: SearchProviderSelection): SearchProvider | undefined {
 	if (Array.isArray(provider)) return "all";
 	return provider === "auto" ? undefined : provider;
 }
@@ -474,23 +464,6 @@ function formatSourceCheckResult(artifact: ResearchArtifact, getSearchContentToo
 	return lines.join("\n");
 }
 
-function duplicateQuerySet(results: QueryResultData[]): Set<string> {
-	const counts = new Map<string, number>();
-	for (const result of results) {
-		counts.set(result.query, (counts.get(result.query) ?? 0) + 1);
-	}
-	const duplicates = new Set<string>();
-	for (const [query, count] of counts) {
-		if (count > 1) duplicates.add(query);
-	}
-	return duplicates;
-}
-
-function formatQueryHeader(query: string, provider: string | undefined, duplicateQueries: Set<string>): string {
-	const suffix = duplicateQueries.has(query) && provider ? ` (${provider})` : "";
-	return `## Query: "${query}"${suffix}\n\n`;
-}
-
 function hasFullInlineCoverage(urls: string[], inlineContent: ExtractedContent[] | undefined): boolean {
 	if (!inlineContent || inlineContent.length === 0) return false;
 	const coveredUrls = new Set(inlineContent.map(c => c.url));
@@ -533,7 +506,7 @@ function boundSearchPresentation(
 	};
 }
 
-export type SummaryWorkflow = "summary-review" | "auto-summary";
+export type SummaryWorkflow = "auto-summary";
 export type FetchedContentData = StoredSearchData & { type: "fetch"; urls: ExtractedContent[] };
 
 export interface SearchReturnOptions {
@@ -542,8 +515,6 @@ export interface SearchReturnOptions {
 	urls: string[];
 	includeContent: boolean;
 	inlineContent?: ExtractedContent[];
-	curated?: boolean;
-	curatedFrom?: number;
 	workflow?: SummaryWorkflow;
 	approvedSummary?: string;
 	summaryMeta?: SummaryMeta;
@@ -610,7 +581,7 @@ export interface WebToolCoreInstance extends WebToolCore {
 	fetchContent(params: FetchContentToolParams, signal?: AbortSignal, call?: WebToolCallOptions): Promise<WebToolResult>;
 	getSearchContent(params: RawGetSearchContentParams, signal?: AbortSignal): Promise<WebToolResult>;
 	sourceCheck(params: SourceCheckParams, signal?: AbortSignal, call?: WebToolCallOptions): Promise<WebToolResult>;
-	/** Formats and stores search results; the Pi curator reuses it for curated returns. */
+	/** Formats and stores search results. */
 	buildSearchReturn(opts: SearchReturnOptions): WebToolResult;
 }
 
@@ -694,9 +665,6 @@ export function createWebToolCore(host: WebToolCoreHost): WebToolCoreInstance {
 		if (hasApprovedSummary) {
 			output = opts.approvedSummary!.trim();
 		} else {
-			if (opts.curated) {
-				output += "[These results were manually curated by the user in the browser. Use them as-is — do not re-search or discard.]\n\n";
-			}
 			const providerNames = opts.results.map(result => {
 				const providers = result.providers ?? (result.provider ? [result.provider] : []);
 				return providers.join(", ") || "unknown";
@@ -704,13 +672,8 @@ export function createWebToolCore(host: WebToolCoreHost): WebToolCoreInstance {
 			output += opts.results.length === 1
 				? `**Provider:** ${providerNames[0]}\n\n`
 				: `**Providers used:** ${providerNames.map((name, index) => `Query ${index + 1}: ${name}`).join("; ")}\n\n`;
-			const duplicateQueries = opts.curated ? duplicateQuerySet(opts.results) : new Set<string>();
-			for (const { query, answer, results, error, provider } of opts.results) {
-				if (opts.queryList.length > 1) {
-					output += opts.curated
-						? formatQueryHeader(query, provider, duplicateQueries)
-						: `## Query: "${query}"\n\n`;
-				}
+			for (const { query, answer, results, error } of opts.results) {
+				if (opts.queryList.length > 1) output += `## Query: "${query}"\n\n`;
 				if (error) output += `Error: ${error}\n\n`;
 				else output += formatSearchSummary(results, answer) + "\n\n";
 			}
@@ -780,17 +743,6 @@ export function createWebToolCore(host: WebToolCoreHost): WebToolCoreInstance {
 				originalChars: presentation.originalChars,
 				returnedChars: presentation.returnedChars,
 				omittedChars: presentation.omittedChars,
-				...(opts.curated ? {
-					curated: true,
-					curatedFrom: opts.curatedFrom,
-					curatedQueries: opts.results.map(r => ({
-						query: r.query,
-						provider: r.provider || null,
-						answer: r.answer || null,
-						sources: r.results.map(s => ({ title: s.title, url: s.url })),
-						error: r.error,
-					})),
-				} : {}),
 				...((opts.workflow && hasApprovedSummary)
 					? {
 						summary: {
@@ -802,7 +754,6 @@ export function createWebToolCore(host: WebToolCoreHost): WebToolCoreInstance {
 							fallbackUsed: opts.summaryMeta?.fallbackUsed === true,
 							fallbackReason: opts.summaryMeta?.fallbackReason,
 							phase: opts.summaryMeta?.phase,
-							edited: opts.summaryMeta?.edited === true,
 						},
 					}
 					: {}),
@@ -856,7 +807,7 @@ export function createWebToolCore(host: WebToolCoreHost): WebToolCoreInstance {
 				} catch (err) {
 					if (signal?.aborted || isAbortError(err)) throw err;
 					const message = err instanceof Error ? err.message : String(err);
-					const requestedProvider = toCuratorProvider(resolvedProvider);
+					const requestedProvider = toResultProvider(resolvedProvider);
 					return {
 						result: { query, answer: "", results: [], error: message, provider: requestedProvider } satisfies QueryResultData,
 						inlineContent: undefined,
@@ -1614,7 +1565,7 @@ function standaloneFetchRejection(params: FetchContentCallParams, fetchModes: Fe
 	return undefined;
 }
 
-/** Core for hosts without Pi: no extension context, curator, or summaries; results
+/** Core for hosts without Pi: no extension context or summaries; results
  * live in a bounded in-memory store; includeContent waits for the page fetch. */
 export function createStandaloneWebToolCore(): StandaloneWebToolCore {
 	const config = loadConfig();

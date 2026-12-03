@@ -7,7 +7,6 @@ import { test } from "node:test";
 
 const outcrawlModuleUrl = new URL("../src/providers/outcrawl.ts", import.meta.url).href;
 const searchModuleUrl = new URL("../src/search/router.ts", import.meta.url).href;
-const curatorPageModuleUrl = new URL("../src/curator/curator-page.ts", import.meta.url).href;
 const SEARCH_URL = "https://api.outcrawl.ai/v1/search";
 
 async function createHome(config = {}) {
@@ -399,7 +398,7 @@ test("Outcrawl redacts the resolved credential in JSON error envelopes and rejec
 	}
 });
 
-test("Outcrawl redacts API errors and appears in the Curator", async () => {
+test("Outcrawl redacts API errors", async () => {
 	const home = await createHome({ outcrawlApiKey: "outcrawl-secret" });
 	const child = runChild(`
 		globalThis.fetch = async () => new Response(JSON.stringify({ error: "Invalid API key outcrawl-secret." }), { status: 401 });
@@ -411,13 +410,6 @@ test("Outcrawl redacts API errors and appears in the Curator", async () => {
 	assert.match(output.error, /^Error: Outcrawl error 401: \{"error":"Invalid API key \[redacted\]\."\}$/);
 	assert.doesNotMatch(output.error, /outcrawl-secret/);
 
-	const { generateCuratorPage } = await import(curatorPageModuleUrl);
-	const available = new Proxy({ all: false, outcrawl: true }, { get: (target, property) => target[property] ?? false });
-	const page = generateCuratorPage(["query"], "token", 20, available, "outcrawl", "outcrawl", [], null);
-	assert.match(page, /data-provider="outcrawl"/);
-	assert.match(page, />Outcrawl<\/button>/);
-	assert.match(page, /provider === "outcrawl"\) return "Outcrawl"/);
-	assert.match(page, /var providers = \[[^\]]*"outcrawl"[^\]]*\]/);
 	await rm(home, { recursive: true, force: true });
 });
 

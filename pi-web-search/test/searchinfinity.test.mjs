@@ -7,7 +7,6 @@ import { test } from "node:test";
 
 const searchinfinityModuleUrl = new URL("../src/providers/searchinfinity.ts", import.meta.url).href;
 const searchModuleUrl = new URL("../src/search/router.ts", import.meta.url).href;
-const curatorPageModuleUrl = new URL("../src/curator/curator-page.ts", import.meta.url).href;
 
 const PROVIDER_ENV_KEYS = [
 	"OPENAI_API_KEY",
@@ -218,35 +217,3 @@ test("configured searchRouting can select Searchinfinity", async () => {
 	assert.equal(output.results[0].title, "Routed");
 });
 
-test("curator page exposes Searchinfinity as a manual provider", async () => {
-	const { generateCuratorPage } = await import(curatorPageModuleUrl);
-	const page = generateCuratorPage(
-		["searchinfinity query"],
-		"session-token",
-		20,
-		{
-			all: false,
-			openai: false,
-			brave: false,
-			parallel: false,
-			tinyfish: false,
-			search1api: false,
-			searchinfinity: true,
-			tavily: false,
-			serpdive: false,
-			searxng: false,
-			perplexity: false,
-			exa: false,
-			gemini: false,
-			kimi: false,
-			anysearch: false,
-		},
-		"searchinfinity",
-		"searchinfinity",
-		[],
-		null,
-	);
-	assert.match(page, /data-provider="searchinfinity"/);
-	assert.match(page, />Searchinfinity<\/button>/);
-	assert.match(page, /provider-tag\.provider-searchinfinity/);
-});

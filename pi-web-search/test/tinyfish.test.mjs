@@ -8,8 +8,6 @@ import { test } from "node:test";
 const tinyfishModuleUrl = new URL("../src/providers/tinyfish.ts", import.meta.url).href;
 const searchModuleUrl = new URL("../src/search/router.ts", import.meta.url).href;
 const extractModuleUrl = new URL("../src/fetch/extract.ts", import.meta.url).href;
-const curatorPageModuleUrl = new URL("../src/curator/curator-page.ts", import.meta.url)
-	.href;
 
 const PROVIDER_ENV_KEYS = [
 	"OPENAI_API_KEY",
@@ -384,34 +382,3 @@ test("configured searchRouting can select TinyFish", async () => {
 	assert.equal(output.results[0].title, "Routed");
 });
 
-test("curator page exposes TinyFish as a manual provider", async () => {
-	const { generateCuratorPage } = await import(curatorPageModuleUrl);
-	const page = generateCuratorPage(
-		["tinyfish query"],
-		"session-token",
-		20,
-		{
-			all: false,
-			openai: false,
-			brave: false,
-			parallel: false,
-			tinyfish: true,
-			tavily: false,
-			serpdive: false,
-			brightdata: false,
-			searxng: false,
-			perplexity: false,
-			exa: false,
-			gemini: false,
-			kimi: false,
-			anysearch: false,
-		},
-		"tinyfish",
-		"tinyfish",
-		[],
-		null,
-	);
-	assert.match(page, /data-provider="tinyfish"/);
-	assert.match(page, />TinyFish<\/button>/);
-	assert.match(page, /provider-tag\.provider-tinyfish/);
-});

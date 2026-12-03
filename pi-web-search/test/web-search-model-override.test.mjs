@@ -86,9 +86,6 @@ test("model is rejected before any request with an ambiguous or unsupported expl
 			await assert.rejects(tool.execute("x", { query: "q", model: "m", provider }), /provider lists are ambiguous/);
 		}
 		await assert.rejects(tool.execute("x", { query: "q", provider: "openai", model: 123 }), /non-empty model ID/);
-		const curated = await tool.execute("x", { query: "q", provider: "openai", model: "m", workflow: "summary-review" }, undefined, undefined, {});
-		assert.match(curated.content[0].text, /model cannot be used with workflow "summary-review"/);
-		assert.equal(curated.isError, true);
 	`);
 	assert.deepEqual(requests, []);
 });

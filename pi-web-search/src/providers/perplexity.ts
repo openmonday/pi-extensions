@@ -127,13 +127,6 @@ async function postPerplexity(
 
 	const activityId = activityMonitor.logStart({ type: "api", query: options.activityQuery });
 
-	activityMonitor.updateRateLimit({
-		used: requestTimestamps.length,
-		max: RATE_LIMIT.maxRequests,
-		oldestTimestamp: requestTimestamps[0] ?? null,
-		windowMs: RATE_LIMIT.windowMs,
-	});
-
 	const apiKey = await getApiKey(options.signal);
 
 	// Reported as a timeout, not an abort: a raw TimeoutError reads as cancellation and would end the search.

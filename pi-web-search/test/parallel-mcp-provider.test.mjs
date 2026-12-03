@@ -8,7 +8,6 @@ import { test } from "node:test";
 const moduleUrl = new URL("../src/providers/parallel-mcp.ts", import.meta.url).href;
 const searchModuleUrl = new URL("../src/search/router.ts", import.meta.url).href;
 const extractModuleUrl = new URL("../src/fetch/extract.ts", import.meta.url).href;
-const curatorPageModuleUrl = new URL("../src/curator/curator-page.ts", import.meta.url).href;
 
 async function createHome(config) {
 	const home = await mkdtemp(join(tmpdir(), "pi-web-search-parallel-mcp-"));
@@ -134,16 +133,3 @@ test("Parallel MCP stays outside provider all and the default fetch route", asyn
 	assert.equal(calls.includes("https://search.parallel.ai/mcp"), false);
 });
 
-test("Curator page exposes a usable Parallel MCP provider entry", async () => {
-	const { generateCuratorPage } = await import(curatorPageModuleUrl);
-	const available = {
-		all: false, openai: false, brave: false, parallel: false, "parallel-mcp": true, tinyfish: false, search1api: false,
-		searchinfinity: false, querit: false, tavily: false, firecrawl: false, jina: false, serpdive: false, kagi: false,
-		bocha: false, ollama: false, searxng: false, duckduckgo: false, perplexity: false, exa: false, gemini: false, kimi: false,
-		anysearch: false, xai: false, brightdata: false, serpbase: false, serper: false, valyu: false,
-	};
-	const page = generateCuratorPage(["query"], "session-token", 20, available, "parallel-mcp", "parallel-mcp", [], null);
-	assert.match(page, /data-provider="parallel-mcp"/);
-	assert.match(page, />Parallel MCP<\/button>/);
-	assert.match(page, /"parallel", "parallel-mcp", "tinyfish"/);
-});

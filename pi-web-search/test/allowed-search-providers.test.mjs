@@ -39,75 +39,6 @@ test("Kagi-only policy constrains the provider schema", () => {
   }
 });
 
-test("Kagi-only policy generates Curator choices without disabled providers", () => {
-  const result = child({ webSearch: { allowedProviders: ["kagi"] }, kagiApiKey: "k", autoOpenBrowser: false, curatorTimeoutSeconds: 5 }, `
-    const nativeFetch = globalThis.fetch;
-    globalThis.fetch = async (url, init) => String(url) === "https://kagi.com/api/v1/search" ? ${kagiResponse} : nativeFetch(url, init);
-    const tools = [];
-    (await import(${JSON.stringify(indexUrl)})).default({ registerTool(t) { tools.push(t); }, registerCommand() {}, registerShortcut() {}, on() {} });
-    const tool = tools.find(t => t.name === "web_search");
-    const controller = new AbortController();
-    let revealUrl;
-    const urlReady = new Promise(resolve => { revealUrl = resolve; });
-    const ctx = { modelRegistry: { getAvailable() { return []; }, find() { return undefined; } }, cwd: "", isProjectTrusted() { return true; }, ui: { notify() {} } };
-    const execution = tool.execute("call", { query: "q", provider: "kagi", workflow: "summary-review" }, controller.signal, update => {
-      if (update.details?.curatorUrl) revealUrl(update.details.curatorUrl);
-    }, ctx);
-    const url = await Promise.race([urlReady, new Promise((_, reject) => setTimeout(() => reject(new Error("Curator URL timeout")), 3000))]);
-    const html = await (await nativeFetch(url)).text();
-    controller.abort();
-    await execution;
-    console.log(JSON.stringify({ hasKagi: html.includes('data-provider="kagi"'), hasBrave: html.includes('data-provider="brave"') }));
-  `);
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), { hasKagi: true, hasBrave: false });
-});
-
-test("Curator represents unavailable auto honestly while keeping explicit Serply immediately selectable", () => {
-  const result = child({ webSearch: { allowedProviders: ["serply"] }, serplyApiKey: "s", autoOpenBrowser: false, curatorTimeoutSeconds: 5 }, `
-    const nativeFetch = globalThis.fetch;
-    globalThis.fetch = async (url, init) => String(url) === "https://api.serply.io/v1/search"
-      ? new Response(JSON.stringify({ results: [{ title: "Serply", link: "https://example.com/serply", description: "answer" }] }), { status: 200 })
-      : nativeFetch(url, init);
-    const tools = [];
-    (await import(${JSON.stringify(indexUrl)})).default({ registerTool(t) { tools.push(t); }, registerCommand() {}, registerShortcut() {}, on() {} });
-    const tool = tools.find(t => t.name === "web_search");
-    const ctx = { modelRegistry: { getAvailable() { return []; }, find() { return undefined; } }, cwd: "", isProjectTrusted() { return true; }, ui: { notify() {} } };
-    async function curatorHtml(provider) {
-      const controller = new AbortController();
-      let revealUrl;
-      const urlReady = new Promise(resolve => { revealUrl = resolve; });
-      const execution = tool.execute("call-" + provider, { query: "q", provider, workflow: "summary-review" }, controller.signal, update => {
-        if (update.details?.curatorUrl) revealUrl(update.details.curatorUrl);
-      }, ctx);
-      const url = await Promise.race([urlReady, new Promise((_, reject) => setTimeout(() => reject(new Error("Curator URL timeout")), 3000))]);
-      const html = await (await nativeFetch(url)).text();
-      controller.abort();
-      await execution;
-      return html;
-    }
-    const autoHtml = await curatorHtml("auto");
-    const explicitHtml = await curatorHtml("serply");
-    console.log(JSON.stringify({
-      autoDefault: autoHtml.includes('"defaultProvider":"auto"'),
-      autoSearch: autoHtml.includes('"searchProvider":"auto"'),
-      autoSerplyIdle: /class="provider-btn idle" data-provider="serply"/.test(autoHtml),
-      explicitDefault: explicitHtml.includes('"defaultProvider":"serply"'),
-      explicitSearch: explicitHtml.includes('"searchProvider":"serply"'),
-      explicitSerplyLoading: /class="provider-btn loading is-default" data-provider="serply"/.test(explicitHtml),
-    }));
-  `);
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), {
-    autoDefault: true,
-    autoSearch: true,
-    autoSerplyIdle: true,
-    explicitDefault: true,
-    explicitSearch: true,
-    explicitSerplyLoading: true,
-  });
-});
-
 test("disabled scalar and array selections fail before provider requests", () => {
   const result = child({ webSearch: { allowedProviders: ["kagi"] }, kagiApiKey: "k" }, `
     let calls = 0; globalThis.fetch = async () => { calls++; throw new Error("must not fetch"); };
@@ -123,8 +54,8 @@ test("disabled scalar and array selections fail before provider requests", () =>
   assert.ok(output.errors.every(error => /disabled provider/.test(error)));
 });
 
-test("web_search and Curator reject disabled providers before availability or requests", () => {
-  for (const workflow of ["none", "summary-review"]) {
+test("web_search rejects disabled providers before availability or requests", () => {
+  for (const workflow of ["none", "auto-summary"]) {
     const result = child({ webSearch: { allowedProviders: ["kagi"] } }, `
       let calls = 0; globalThis.fetch = async () => { calls++; throw new Error("must not fetch"); };
       const tools = [];
@@ -215,7 +146,7 @@ test("an absent config file preserves registration and search behavior", () => {
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), {
     tools: ["web_search", "fetch_content", "get_search_content"],
-    commands: ["websearch", "curator", "google-account", "search"],
+    commands: [],
     listsProviders: false,
     provider: "kagi",
   });

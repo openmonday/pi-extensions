@@ -7,7 +7,6 @@ import { test } from "node:test";
 
 const serplyModuleUrl = new URL("../src/providers/serply.ts", import.meta.url).href;
 const searchModuleUrl = new URL("../src/search/router.ts", import.meta.url).href;
-const curatorPageModuleUrl = new URL("../src/curator/curator-page.ts", import.meta.url).href;
 
 async function createHome(config = {}) {
 	const home = await mkdtemp(join(tmpdir(), "pi-web-search-serply-"));
@@ -254,7 +253,7 @@ test("Serply redacts the resolved credential in JSON error envelopes", async () 
 	}
 });
 
-test("Serply redacts API errors and appears in the Curator", async () => {
+test("Serply redacts API errors", async () => {
 	const home = await createHome({ serplyApiKey: "serply-secret" });
 	const child = runChild(`
 		globalThis.fetch = async () => new Response("invalid serply-secret", { status: 401 });
@@ -266,11 +265,5 @@ test("Serply redacts API errors and appears in the Curator", async () => {
 	assert.match(output.error, /\[redacted\]/);
 	assert.doesNotMatch(output.error, /serply-secret/);
 
-	const { generateCuratorPage } = await import(curatorPageModuleUrl);
-	const available = new Proxy({ all: false, serply: true }, { get: (target, property) => target[property] ?? false });
-	const page = generateCuratorPage(["query"], "token", 20, available, "serply", "serply", [], null);
-	assert.match(page, /data-provider="serply"/);
-	assert.match(page, />Serply<\/button>/);
-	assert.match(page, /provider === "serply"\) return "Serply"/);
 	await rm(home, { recursive: true, force: true });
 });

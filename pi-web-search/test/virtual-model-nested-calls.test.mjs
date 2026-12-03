@@ -16,7 +16,7 @@ after(async () => {
 });
 
 const { answerFromPage } = await import("../src/fetch/page-query.ts");
-const { generateSummaryDraft } = await import("../src/curator/summary-review.ts");
+const { generateSummaryDraft } = await import("../src/summary/summary-review.ts");
 
 // Pi's real runtime, with a virtual model that routes to a faux physical model.
 const runtime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: null, refreshOnCreate: false });
