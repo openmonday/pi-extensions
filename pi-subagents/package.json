@@ -2,25 +2,13 @@
   "name": "pi-subagents",
   "version": "0.1.0",
   "type": "module",
-  "exports": {
-    ".": {
-      "types": "./dist/public.d.ts",
-      "default": "./src/service/service.ts"
-    },
-    "./settings": {
-      "types": "./dist/settings.d.ts",
-      "default": "./src/layered-settings.ts"
-    }
-  },
   "files": [
-    "src",
-    "dist"
+    "src"
   ],
   "imports": {
-    "#src/*": "./src/*",
-    "#test/*": "./test/*"
+    "#src/*": "./src/*"
   },
-  "description": "In-process subagents for Pi, with a typed API and lifecycle events for extension integration.",
+  "description": "In-process subagents for Pi: delegate tasks in the foreground or background.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -58,8 +46,6 @@
     "@earendil-works/pi-tui": "1.5.2",
     "@types/node": "^26.6.6",
     "@typescript/typescript6": "^6.0.2",
-    "rollup": "^4.68.3",
-    "rollup-plugin-dts": "^6.5.1",
     "rumdl": "0.3.4",
     "typebox": "^1.4.7",
     "typescript": "^7.0.2",
@@ -72,11 +58,9 @@
   },
   "scripts": {
     "check": "tsc --noEmit",
-    "build:types": "rollup -c rollup.dts.config.mjs",
-    "verify:public-types": "bash scripts/verify-public-types.sh",
     "test": "vitest run",
     "test:watch": "vitest",
     "lint:md": "rumdl check *.md",
-    "lint": "biome check . && eslint . && pnpm run lint:md"
+    "lint": "biome check . && rumdl check *.md"
   }
 }

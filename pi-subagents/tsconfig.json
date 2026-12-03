@@ -10,8 +10,8 @@
     "skipLibCheck": true,
     "strict": true,
     "paths": {
-      "#src/*": ["./src/*"],
-      "#test/*": ["./test/*"]
+      "#src/*": ["./src/*"]
+      
     }
   },
   "include": ["src", "test"]
