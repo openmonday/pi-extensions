@@ -1,0 +1,30 @@
+{
+  "name": "pi-commands",
+  "version": "0.1.0",
+  "description": "Turn your own shell commands and scripts into pi slash commands",
+  "license": "MIT",
+  "keywords": ["pi-package", "commands", "scripts"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/openmonday/pi-extensions.git",
+    "directory": "pi-commands"
+  },
+  "type": "module",
+  "engines": { "node": ">=22.18.0" },
+  "files": ["src/", "README.md"],
+  "pi": { "extensions": ["./src/index.ts"] },
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.5.2",
+    "@earendil-works/pi-tui": "1.5.2",
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2"
+  }
+}
