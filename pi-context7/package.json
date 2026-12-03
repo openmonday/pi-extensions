@@ -1,7 +1,7 @@
 {
   "name": "pi-context7",
   "version": "0.1.0",
-  "description": "Context7 extension for pi.dev — adds resolve-library-id and query-docs tools to the pi coding agent",
+  "description": "Context7 extension for pi.dev \u2014 adds a query-docs tool that resolves library names and fetches up-to-date docs for the pi coding agent",
   "type": "module",
   "pi": {
     "extensions": [
@@ -43,12 +43,10 @@
     "@types/node": "^26.6.6",
     "dotenv": "^18.0.10",
     "typebox": "^1.4.7",
-    "typescript": "^7.0.2",
-    "vitest": "^5.1.0"
+    "typescript": "^7.0.2"
   },
   "scripts": {
-    "test": "vitest run",
-    "test:watch": "vitest",
+    "test": "node --experimental-strip-types --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "lint:check": "eslint .",

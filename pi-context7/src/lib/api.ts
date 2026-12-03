@@ -59,7 +59,7 @@ export async function fetchLibraryContext(query: string, libraryId: string): Pro
 
   const text = await response.text();
   if (!text) {
-    return "Documentation not found or not finalized for this library. This might have happened because you used an invalid Context7-compatible library ID. To get a valid Context7-compatible library ID, use the 'resolve-library-id' with the package name you wish to retrieve documentation for.";
+    return "Documentation not found or not finalized for this library. This might have happened because you used an invalid Context7-compatible library ID. Try again with the plain library name instead of an ID.";
   }
   return text;
 }
