@@ -1,0 +1,53 @@
+{
+  "name": "pi-ask",
+  "version": "0.1.0",
+  "description": "Interactive ask_user tool for pi.dev — lets the pi coding agent ask batched multiple-choice questions with a preselected recommended answer",
+  "type": "module",
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "files": [
+    "src",
+    "LICENSE",
+    "README.md"
+  ],
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/openmonday/pi-extensions.git",
+    "directory": "pi-ask"
+  },
+  "keywords": [
+    "pi-package",
+    "questions",
+    "ask-user",
+    "interactive",
+    "ai",
+    "coding-agent"
+  ],
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/openmonday/pi-extensions/issues"
+  },
+  "homepage": "https://github.com/openmonday/pi-extensions/tree/main/pi-ask#readme",
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "^1.5.2",
+    "@earendil-works/pi-tui": "^1.5.2",
+    "@types/node": "^26.6.6",
+    "typebox": "^1.4.7",
+    "typescript": "^7.0.2"
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  }
+}
