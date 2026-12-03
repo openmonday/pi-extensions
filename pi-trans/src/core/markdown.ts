@@ -93,12 +93,19 @@ export function protect(text: string) {
     match => { kept.push(match); return `[ZT_KEEP_${kept.length - 1}]`; });
   return {
     text: value,
+    // Translation services may mangle markers in long texts (spaces, case,
+    // full-width brackets, duplicates, drops). Accept the variants, restore
+    // each kept span once, and append any dropped span instead of failing.
     restore(translated: string): string {
-      for (let i = 0; i < kept.length; i++) {
-        const marker = `[ZT_KEEP_${i}]`;
-        if (translated.split(marker).length !== 2) throw new Error("Translation did not preserve code or link placeholders");
-      }
-      return translated.replace(/\[ZT_KEEP_(\d+)\]/g, (_, i) => kept[Number(i)] ?? "");
+      const used = new Set<number>();
+      const out = translated.replace(/[\[【［]\s*ZT[\s_＿]*KEEP[\s_＿]*(\d+)\s*[\]】］]/gi, (_, n) => {
+        const i = Number(n);
+        if (i >= kept.length || used.has(i)) return "";
+        used.add(i);
+        return kept[i];
+      });
+      const missing = kept.filter((_, i) => !used.has(i));
+      return missing.length ? `${out} ${missing.join(" ")}` : out;
     },
   };
 }

@@ -36,13 +36,13 @@ test("preserves source offsets in CRLF documents", () => {
   assert.ok(bilingual(source, () => "translated").includes("Second\n\ntranslated\r\n"));
 });
 
-test("protects inline code, math, and links and rejects damaged placeholders", () => {
+test("protects inline code, math, and links and recovers damaged placeholders", () => {
   const source = "Use `push_back` with $x_i$ and [docs](https://example.com).";
   const prepared = protect(source);
   assert.ok(!prepared.text.includes("push_back"));
   assert.equal(prepared.restore(prepared.text), source);
-  assert.throws(() => prepared.restore("missing placeholders"));
-  assert.throws(() => prepared.restore(prepared.text + " [ZT_KEEP_0]"));
+  assert.equal(prepared.restore("missing"), "missing `push_back` $x_i$ [docs](https://example.com)");
+  assert.equal(prepared.restore(prepared.text + " [ZT_KEEP_0]"), source + " ");
   assert.equal(needsTranslation("`identifier`", "zh-Hans"), false);
 });
 
@@ -82,4 +82,9 @@ test("leading inline markers in Chinese translations still render", () => {
 test("does not escape angle brackets inside translated text", () => {
   assert.equal(safeTranslation("路径 notes/<topic>/ 下"), "路径 notes/<topic>/ 下");
   assert.equal(Lexer.lex(bilingual("Hello", () => "<div>x</div>")).filter(t => t.type === "html").length, 0);
+});
+
+test("restore tolerates mangled, duplicated, and dropped placeholders", () => {
+  const p = protect("run `a` then `b` and `c`");
+  assert.equal(p.restore("运行 【ZT_KEEP_0】 然后 [zt_keep_ 1 ] [ZT_KEEP_1]"), "运行 `a` 然后 `b`  `c`");
 });
