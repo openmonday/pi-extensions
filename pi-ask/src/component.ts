@@ -1,5 +1,5 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { Editor, type EditorTheme, Key, matchesKey, type TUI, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { Editor, type EditorTheme, type Focusable, isKeyRepeat, Key, matchesKey, type TUI, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import {
   advance,
   answerLabels,
@@ -18,12 +18,17 @@ import {
   toggle,
 } from "./state.ts";
 
+const ENTER_GUARD_MS = 150;
+
 export type AskResult = { cancelled: true } | { cancelled: false; state: State };
 
 /** Interactive questionnaire: tabs per question plus a final review/submit tab. */
-export class AskComponent {
+export class AskComponent implements Focusable {
   state: State;
-  private editing = false;
+  private _editing = false;
+  private _focused = false;
+  /** Time of the last auto-advance to another tab; an Enter right after it is dropped. */
+  private advancedAt = 0;
   private editor: Editor;
   private cached?: string[];
   private tui: Pick<TUI, "requestRender">;
@@ -50,9 +55,36 @@ export class AskComponent {
       this.editing = false;
       this.editor.setText("");
       this.state = setOther(this.state, text);
-      if (isAnswered(this.state.answers[this.state.tab])) this.state = advance(this.state);
+      if (isAnswered(this.state.answers[this.state.tab])) this.advance();
       this.refresh();
     };
+  }
+
+  /** Set by the TUI. Propagated to the editor so it emits CURSOR_MARKER, keeping the IME candidate window at the caret. */
+  get focused(): boolean {
+    return this._focused;
+  }
+
+  set focused(value: boolean) {
+    this._focused = value;
+    this.syncEditorFocus();
+  }
+
+  private get editing(): boolean {
+    return this._editing;
+  }
+
+  private set editing(value: boolean) {
+    this._editing = value;
+    this.syncEditorFocus();
+  }
+
+  private syncEditorFocus(): void {
+    const want = this._focused && this._editing;
+    if (this.editor.focused !== want) {
+      this.editor.focused = want;
+      this.cached = undefined;
+    }
   }
 
   private get onReview(): boolean {
@@ -73,6 +105,11 @@ export class AskComponent {
     this.editor.setText(this.state.answers[this.state.tab].other ?? "");
   }
 
+  private advance(): void {
+    this.state = advance(this.state);
+    this.advancedAt = Date.now();
+  }
+
   /** Enter / number on the current row. */
   private activate(): void {
     const q = this.state.questions[this.state.tab];
@@ -83,7 +120,7 @@ export class AskComponent {
     } else {
       this.state = choose(this.state);
     }
-    this.state = advance(this.state);
+    this.advance();
   }
 
   handleInput(data: string): void {
@@ -97,6 +134,10 @@ export class AskComponent {
       return this.refresh();
     }
 
+    // An Enter that answers a question must not also answer the next one. Kitty-protocol
+    // key-repeat events (Enter held a little long) and duplicate Enters sent by some
+    // terminals/IMEs would otherwise pick the preselected answer and skip ahead to Submit.
+    if (matchesKey(data, Key.enter) && (isKeyRepeat(data) || Date.now() - this.advancedAt < ENTER_GUARD_MS)) return;
     if (matchesKey(data, Key.escape)) return this.done({ cancelled: true });
     if (matchesKey(data, Key.tab) || matchesKey(data, Key.right)) {
       this.state = moveTab(this.state, 1);
