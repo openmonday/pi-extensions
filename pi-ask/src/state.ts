@@ -140,15 +140,9 @@ export function setOther(s: State, text: string): State {
   return withAnswer(s, q.multiSelect ? { ...a, other } : { selected: other ? [] : a.selected, other });
 }
 
-/** Advance after answering: next unanswered question, else the review tab. */
+/** Advance after answering: the next question, or the review tab after the last one. */
 export function advance(s: State): State {
-  for (let i = s.tab + 1; i < s.questions.length; i++) {
-    if (!isAnswered(s.answers[i])) return { ...s, tab: i };
-  }
-  for (let i = 0; i < s.tab; i++) {
-    if (!isAnswered(s.answers[i])) return { ...s, tab: i };
-  }
-  return { ...s, tab: s.questions.length };
+  return { ...s, tab: Math.min(s.tab + 1, s.questions.length) };
 }
 
 export function answerLabels(q: Question, a: Answer): string[] {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isLibraryId, pickBestMatch } from "../src/lib/resolve.ts";
+import { isLibraryId, pickBestMatch, rankResults } from "../src/lib/resolve.ts";
 import type { SearchResult } from "../src/lib/types.ts";
 
 function lib(id: string, title: string, extra: Partial<SearchResult> = {}): SearchResult {
@@ -37,4 +37,19 @@ test("skips errored libraries and handles empty results", () => {
   const results = [lib("/a/react", "React", { state: "error", trustScore: 10 }), lib("/b/react", "React")];
   assert.equal(pickBestMatch(results, "react")?.id, "/b/react");
   assert.equal(pickBestMatch([], "react"), undefined);
+});
+
+test("does not guess when no result's name matches (jsonc-parser case)", () => {
+  const results = [
+    lib("/expressjs/body-parser", "Body Parser", { trustScore: 9.3 }),
+    lib("/rexxars/eventsource-parser", "Eventsource Parser", { trustScore: 10 }),
+    lib("/some/json", "JSON", { trustScore: 10 }),
+  ];
+  assert.equal(pickBestMatch(results, "jsonc-parser"), undefined);
+  assert.equal(rankResults(results, "jsonc-parser")[0].id, "/some/json");
+});
+
+test("accepts a result whose name extends the requested name", () => {
+  const results = [lib("/other/css", "CSS Tools", { trustScore: 10 }), lib("/tailwindlabs/tailwindcss", "Tailwind CSS")];
+  assert.equal(pickBestMatch(results, "tailwind")?.id, "/tailwindlabs/tailwindcss");
 });

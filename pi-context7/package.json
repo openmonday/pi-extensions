@@ -1,7 +1,7 @@
 {
   "name": "pi-context7",
   "version": "0.1.0",
-  "description": "Context7 extension for pi.dev \u2014 adds a query-docs tool that resolves library names and fetches up-to-date docs for the pi coding agent",
+  "description": "Context7 extension for pi.dev \u2014 adds a use_context7 tool that resolves library names and fetches up-to-date docs for the pi coding agent",
   "type": "module",
   "pi": {
     "extensions": [

@@ -57,3 +57,15 @@ test("single-select Other replaces the chosen option", () => {
   const s = setOther(initialState(qs), "MySQL");
   assert.deepEqual(s.answers[0], { selected: [], other: "MySQL" });
 });
+
+test("advance goes to the next question even when it is preselected", () => {
+  const two = normalize([
+    { title: "A", question: "A?", options: [{ label: "x" }, { label: "y" }], recommended: "x" },
+    { title: "B", question: "B?", options: [{ label: "x" }, { label: "y" }], recommended: "y" },
+  ]);
+  let s = advance(choose(initialState(two)));
+  assert.equal(s.tab, 1);
+  s = advance(s);
+  assert.equal(s.tab, 2);
+  assert.equal(advance(s).tab, 2);
+});

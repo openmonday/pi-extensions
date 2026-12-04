@@ -66,12 +66,17 @@ function loadDir(dir: string, scope: Scope, errors: string[]): CommandSpec[] {
   return out;
 }
 
+/** Global config lives in ~/.pi/agent/extensions/pi-commands (or under PI_CODING_AGENT_DIR). */
+export function globalConfigDir(): string {
+  return join(getAgentDir(), "extensions", "pi-commands");
+}
+
 /** Precedence (later wins): global json, global scripts, project json, project scripts. */
-export function loadCommands(cwd: string, agentDir = getAgentDir()): { commands: CommandSpec[]; errors: string[] } {
+export function loadCommands(cwd: string, configDir = globalConfigDir()): { commands: CommandSpec[]; errors: string[] } {
   const errors: string[] = [];
   const commands = mergeCommands(
-    loadJson(join(agentDir, "commands.json"), "global", errors),
-    loadDir(join(agentDir, "commands"), "global", errors),
+    loadJson(join(configDir, "commands.json"), "global", errors),
+    loadDir(join(configDir, "commands"), "global", errors),
     loadJson(join(cwd, ".pi", "commands.json"), "project", errors),
     loadDir(join(cwd, ".pi", "commands"), "project", errors),
   );

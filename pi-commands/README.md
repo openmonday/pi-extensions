@@ -8,8 +8,8 @@ pi already has `!cmd` (run bash, send the output to the agent), `!!cmd` (run bas
 
 Two sources, both optional. Later ones override earlier ones by name:
 
-1. `~/.pi/agent/commands.json` (global)
-2. `~/.pi/agent/commands/*` (global executable scripts)
+1. `~/.pi/agent/extensions/pi-commands/commands.json` (global)
+2. `~/.pi/agent/extensions/pi-commands/commands/*` (global executable scripts)
 3. `<project>/.pi/commands.json` (project)
 4. `<project>/.pi/commands/*` (project executable scripts)
 

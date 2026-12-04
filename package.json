@@ -13,7 +13,8 @@
     "pi-trans",
     "pi-web-search",
     "pi-notify",
-    "pi-commands"
+    "pi-commands",
+    "pi-relay"
   ],
   "pi": {
     "extensions": [
@@ -23,7 +24,8 @@
       "./pi-trans/src/index.ts",
       "./pi-web-search/src/index.ts",
       "./pi-notify/src/index.ts",
-      "./pi-commands/src/index.ts"
+      "./pi-commands/src/index.ts",
+      "./pi-relay/src/index.ts"
     ]
   }
 }
