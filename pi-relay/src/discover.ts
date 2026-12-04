@@ -1,7 +1,7 @@
-// Fetch the model list a key can see. Tries the OpenAI format first (what
-// new-api / one-api / sub2api relays expose), then Anthropic, then Gemini.
-import { type ApiKind } from "./config.ts";
-import { endpointFor, type RemoteMeta } from "./build.ts";
+// Fetch the model list a key can see: first in the provider's own protocol, then
+// the OpenAI format at the site's /v1 (what new-api / one-api / sub2api relays expose).
+import type { RemoteMeta } from "./build.ts";
+import type { ApiKind } from "./config.ts";
 
 export interface RemoteModel extends RemoteMeta {
   id: string;
@@ -17,7 +17,6 @@ export interface RemoteList {
 type Fetch = typeof fetch;
 
 export interface DiscoverOptions {
-  endpoints?: Partial<Record<ApiKind, string>>;
   signal?: AbortSignal;
   fetchImpl?: Fetch;
   timeoutMs?: number;
@@ -58,32 +57,30 @@ export function parseGoogleList(body: any): RemoteModel[] {
     .map((m: any) => ({ id: m.name.replace(/^models\//, ""), contextWindow: num(m.inputTokenLimit), maxTokens: num(m.outputTokenLimit) }));
 }
 
-export async function fetchRemoteModels(origin: string, apiKey: string, opts: DiscoverOptions = {}): Promise<RemoteList> {
+/** Site root: baseUrl without a trailing /v1 or /v1beta. */
+export const siteRoot = (baseUrl: string) => baseUrl.replace(/\/+$/, "").replace(/\/(v1beta|v1)$/i, "");
+
+export async function fetchRemoteModels(baseUrl: string, api: ApiKind, apiKey: string, opts: DiscoverOptions = {}): Promise<RemoteList> {
+  const base = baseUrl.replace(/\/+$/, "");
+  const openai = async (url: string): Promise<RemoteList> => ({ models: parseOpenAIList(await getJson(url, { authorization: `Bearer ${apiKey}` }, opts)), via: "openai", url });
+  const own: Record<ApiKind, () => Promise<RemoteList>> = {
+    "openai-completions": () => openai(`${base}/models`),
+    "openai-responses": () => openai(`${base}/models`),
+    "anthropic-messages": async () => {
+      const url = `${base}/v1/models?limit=1000`;
+      const body = await getJson(url, { "x-api-key": apiKey, authorization: `Bearer ${apiKey}`, "anthropic-version": "2023-06-01" }, opts);
+      return { models: parseOpenAIList(body), via: "anthropic", url };
+    },
+    "google-generative-ai": async () => {
+      const url = `${base}/models?pageSize=1000`;
+      return { models: parseGoogleList(await getJson(url, { "x-goog-api-key": apiKey }, opts)), via: "google", url };
+    },
+  };
+  const attempts: Array<[string, () => Promise<RemoteList>]> = [[api, own[api]]];
+  const fallback = `${siteRoot(base)}/v1/models`;
+  if (fallback !== `${base}/models`) attempts.push(["openai", () => openai(fallback)]);
+
   const errors: string[] = [];
-  const attempts: Array<[RemoteList["via"], () => Promise<RemoteList>]> = [
-    [
-      "openai",
-      async () => {
-        const url = `${endpointFor(origin, "openai-completions", opts.endpoints)}/models`;
-        return { models: parseOpenAIList(await getJson(url, { authorization: `Bearer ${apiKey}` }, opts)), via: "openai", url };
-      },
-    ],
-    [
-      "anthropic",
-      async () => {
-        const url = `${endpointFor(origin, "anthropic-messages", opts.endpoints)}/v1/models?limit=1000`;
-        const body = await getJson(url, { "x-api-key": apiKey, authorization: `Bearer ${apiKey}`, "anthropic-version": "2023-06-01" }, opts);
-        return { models: parseOpenAIList(body), via: "anthropic", url };
-      },
-    ],
-    [
-      "google",
-      async () => {
-        const url = `${endpointFor(origin, "google-generative-ai", opts.endpoints)}/models?pageSize=1000`;
-        return { models: parseGoogleList(await getJson(url, { "x-goog-api-key": apiKey }, opts)), via: "google", url };
-      },
-    ],
-  ];
   for (const [via, attempt] of attempts) {
     opts.signal?.throwIfAborted();
     try {
@@ -99,5 +96,5 @@ export async function fetchRemoteModels(origin: string, apiKey: string, opts: Di
       errors.push(`${via}: ${(error as Error).message}`);
     }
   }
-  throw new Error(`Could not list models at ${origin}\n${errors.map((e) => `  ${e}`).join("\n")}`);
+  throw new Error(`Could not list models at ${base}\n${errors.map((e) => `  ${e}`).join("\n")}`);
 }

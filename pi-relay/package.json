@@ -1,7 +1,7 @@
 {
   "name": "pi-relay",
   "version": "0.1.0",
-  "description": "/relay: add a third-party API relay to pi like /login — paste a key, pick models, price them from official rates",
+  "description": "/add-relay, /reprice-relay, /remove-relay: add third-party API relays like official providers, priced at official rates × a multiplier",
   "license": "MIT",
   "keywords": [
     "pi-package",

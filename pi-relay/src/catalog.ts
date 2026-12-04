@@ -79,15 +79,6 @@ export function findOfficial(catalog: CatalogModel[], id: string): CatalogModel 
   return catalog.find((m) => normalizeId(m.id) === norm);
 }
 
-/** Price from prices.json: exact id, then normalized id, then the first matching glob key. */
-export function findPrice(prices: Record<string, CatalogCost>, id: string, glob: (pattern: string, text: string) => boolean): CatalogCost | undefined {
-  if (prices[id]) return prices[id];
-  const norm = normalizeId(id);
-  for (const [key, cost] of Object.entries(prices)) if (!key.includes("*") && normalizeId(key) === norm) return cost;
-  for (const [key, cost] of Object.entries(prices)) if (key.includes("*") && glob(key, id)) return cost;
-  return undefined;
-}
-
 const round = (n: number) => Math.round(n * 1e6) / 1e6;
 
 export function scaleCost(cost: CatalogCost, k: number): CatalogCost {

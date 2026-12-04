@@ -1,6 +1,6 @@
 // TUI pieces: a filterable checklist, a cancellable loader wrapper and a
 // transcript card for command results.
-import { BorderedLoader, type ExtensionCommandContext, type Theme } from "@earendil-works/pi-coding-agent";
+import { BorderedLoader, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { Key, matchesKey, truncateToWidth, type TUI, visibleWidth } from "@earendil-works/pi-tui";
 
 export interface CheckItem {
@@ -150,7 +150,7 @@ export class Checklist {
 }
 
 export async function pickMany(
-  ctx: ExtensionCommandContext,
+  ctx: ExtensionContext,
   title: string,
   items: CheckItem[],
   subtitle?: string,
@@ -165,7 +165,7 @@ export async function pickMany(
 }
 
 /** Run async work behind a cancellable loader. Resolves undefined when cancelled. */
-export async function withLoader<T>(ctx: ExtensionCommandContext, message: string, work: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
+export async function withLoader<T>(ctx: ExtensionContext, message: string, work: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
   if (ctx.mode !== "tui") {
     ctx.ui.setStatus("pi-relay", message);
     try {

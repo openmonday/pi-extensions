@@ -1,121 +1,109 @@
-// User-editable settings in ~/.pi/agent/extensions/pi-relay/ (JSON with comments):
-//   settings.json  protocols, defaults and rules applied to imported models
-//   prices.json    official prices the multiplier is applied to
-// Both are created with defaults on first use and re-read on every /relay run.
+// pi-relay's own files in ~/.pi/agent/extensions/pi-relay/ (JSON with comments,
+// created on first use, re-read on every command):
+//   providers.json      relays: pi provider id → baseUrl and protocol
+//   model-presets.json  models: official parameters and price, by model id
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CatalogCost } from "./catalog.ts";
-import { applyJsonEdits, parseJsonc } from "./jsonc.ts";
+import type { CatalogModel } from "./catalog.ts";
+import { parseJsonc } from "./jsonc.ts";
 
 export type ApiKind = "openai-completions" | "openai-responses" | "anthropic-messages" | "google-generative-ai";
 export const API_KINDS: readonly ApiKind[] = ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"];
 
-export interface Rule {
-  /** Glob(s) matched against the model id, case-insensitive. */
-  match: string | string[];
-  /** Only for these APIs. */
-  api?: string | string[];
-  /** Fields deep-merged into the model entry. */
-  set: Record<string, unknown>;
+/** Source name shown for models from model-presets.json. */
+export const PRESETS = "model-presets.json";
+
+/** Fields every imported model starts with when nothing is known about it. */
+export const DEFAULTS: Record<string, unknown> = {
+  reasoning: true,
+  input: ["text", "image"],
+  contextWindow: 1048576,
+  maxTokens: 65536,
+};
+
+export interface ProviderDef {
+  /** Provider id in pi's models.json (the key). */
+  id: string;
+  name?: string;
+  baseUrl: string;
+  api: ApiKind;
 }
 
-export interface Settings {
-  /** Model id glob → protocol, first match wins. */
-  protocols: Record<string, ApiKind>;
-  /** Copy specs (context window, max tokens, thinking levels…) from pi's built-in catalog. */
-  catalog: boolean;
-  defaults: Record<string, unknown>;
-  rules: Rule[];
-}
-
-export type Prices = Record<string, CatalogCost>;
-
-export const SETTINGS_TEXT = `// pi-relay settings. Re-read on every /relay run.
-// Each model is built as: defaults → pi's catalog (if "catalog") → price → rules.
+export const PROVIDERS_TEXT = `// Relays you can import with /add-relay. Each entry becomes one provider in ~/.pi/agent/models.json.
+// Key: the provider id in pi. "baseUrl" and "api" are written to pi as they are, so use the URL
+// the relay documents for that protocol:
+//   openai-completions / openai-responses   usually https://host/v1
+//   anthropic-messages                      usually https://host
+//   google-generative-ai                    usually https://host/v1beta
+// A relay that speaks several protocols gets one entry per protocol.
+//
+// Example:
+//   "fan-claude": { "name": "apikey.fan Claude", "baseUrl": "https://api.apikey.fan", "api": "anthropic-messages" },
+//   "fan-gpt": { "name": "apikey.fan GPT", "baseUrl": "https://api.apikey.fan/v1", "api": "openai-responses" }
 {
-  // Protocol per model id (glob, case-insensitive), first match wins.
-  // Unmatched ids use the protocol from pi's catalog, else openai-completions.
-  "protocols": {
-    "*/*": "openai-completions",
-    "*claude*": "anthropic-messages",
-    "gpt-*": "openai-responses",
-    "codex*": "openai-responses",
-    "*gemini*": "google-generative-ai"
-  },
-  // Take context window, max tokens, input types and thinking levels from pi's catalog when it knows the model.
-  "catalog": true,
-  // Fields every imported model starts with.
-  "defaults": {
-    "reasoning": true,
-    "input": ["text", "image"],
-    "contextWindow": 1048576,
-    "maxTokens": 65536
-  },
-  // Extra fields for matching models: { "match": "glob", "api"?: "...", "set": { ... } }
-  "rules": [
-    {
-      "match": "*opus*",
-      "api": "anthropic-messages",
-      "set": {
-        "compat": { "forceAdaptiveThinking": true },
-        "thinkingLevelMap": { "off": null, "xhigh": "xhigh", "max": "max" }
-      }
-    }
-  ]
 }
 `;
 
-export const PRICES_TEXT = `// Official prices in USD per 1M tokens, keyed by model id (globs allowed).
-// /relay applies your multiplier to these. Entries here win over pi's built-in prices;
-// models priced from pi's catalog are added here so you can correct them later.
+export const PRESETS_TEXT = `// Model parameters and OFFICIAL prices, used by /add-relay and /reprice-relay.
+// Key: the exact model id. Value: written like a model in ~/.pi/agent/models.json, without baseUrl
+// (it comes from providers.json). "cost" is the official price in USD per 1M tokens; the relay's
+// multiplier is applied to it. Models not listed here use pi's built-in config and price when pi
+// knows them. For such a model, write only the fields that should differ.
+//
+// Example:
+//   "claude-opus-5.5": {
+//     "reasoning": true,
+//     "input": ["text", "image"],
+//     "contextWindow": 1000000,
+//     "maxTokens": 128000,
+//     "cost": { "input": 5, "output": 25, "cacheRead": 0.5, "cacheWrite": 6.25 },
+//     "thinkingLevelMap": { "off": null, "xhigh": "xhigh", "max": "max" },
+//     "compat": { "forceAdaptiveThinking": true }
+//   }
 {
 }
 `;
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
-export function parseSettings(text: string): Settings {
-  const raw = parseJsonc<Record<string, unknown>>(text, "settings.json");
-  if (!isObject(raw)) throw new Error("settings.json must be an object");
-  const protocols: Record<string, ApiKind> = {};
-  if (raw.protocols !== undefined && !isObject(raw.protocols)) throw new Error(`settings.json: "protocols" must be an object`);
-  for (const [glob, api] of Object.entries(raw.protocols ?? {})) {
-    if (!API_KINDS.includes(api as ApiKind)) throw new Error(`settings.json: protocols["${glob}"] must be one of ${API_KINDS.join(", ")}`);
-    protocols[glob] = api as ApiKind;
-  }
-  if (raw.defaults !== undefined && !isObject(raw.defaults)) throw new Error(`settings.json: "defaults" must be an object`);
-  if (raw.rules !== undefined && !Array.isArray(raw.rules)) throw new Error(`settings.json: "rules" must be an array`);
-  const rules = (raw.rules ?? []) as unknown[];
-  rules.forEach((r, i) => {
-    if (!isObject(r) || !(typeof r.match === "string" || Array.isArray(r.match)) || !isObject(r.set)) {
-      throw new Error(`settings.json: rules[${i}] needs "match" (string or array) and "set" (object)`);
-    }
+export function parseProviders(text: string): ProviderDef[] {
+  const raw = parseJsonc<unknown>(text, "providers.json");
+  if (!isObject(raw)) throw new Error(`providers.json must be an object of { "provider id": { "baseUrl", "api" } }`);
+  return Object.entries(raw).map(([id, p]) => {
+    const where = `providers.json: "${id}"`;
+    if (!isObject(p)) throw new Error(`${where} must be an object`);
+    if (typeof p.baseUrl !== "string" || !/^https?:\/\//i.test(p.baseUrl)) throw new Error(`${where} needs "baseUrl": "https://..."`);
+    if (typeof p.api !== "string" || !API_KINDS.includes(p.api as ApiKind)) throw new Error(`${where} needs "api": one of ${API_KINDS.join(", ")}`);
+    if (p.name !== undefined && typeof p.name !== "string") throw new Error(`${where}: "name" must be a string`);
+    return { id, name: p.name as string | undefined, baseUrl: p.baseUrl.replace(/\/+$/, ""), api: p.api as ApiKind };
   });
-  return { protocols, catalog: raw.catalog !== false, defaults: (raw.defaults ?? {}) as Record<string, unknown>, rules: rules as Rule[] };
 }
 
-export function parsePrices(text: string): Prices {
-  const raw = parseJsonc<unknown>(text, "prices.json");
-  if (!isObject(raw)) throw new Error("prices.json must be an object");
-  for (const [id, c] of Object.entries(raw)) {
-    if (!isObject(c) || typeof c.input !== "number" || typeof c.output !== "number") {
-      throw new Error(`prices.json: "${id}" needs numeric "input" and "output"`);
+export function parsePresets(text: string): CatalogModel[] {
+  const raw = parseJsonc<unknown>(text, "model-presets.json");
+  if (!isObject(raw)) throw new Error(`model-presets.json must be an object of { "model id": { parameters } }`);
+  return Object.entries(raw).map(([id, m]) => {
+    const where = `model-presets.json: "${id}"`;
+    if (!isObject(m)) throw new Error(`${where} must be an object`);
+    if (m.api !== undefined && !API_KINDS.includes(m.api as ApiKind)) throw new Error(`${where}: "api" must be one of ${API_KINDS.join(", ")}`);
+    if ("baseUrl" in m) throw new Error(`${where}: "baseUrl" belongs in providers.json`);
+    if (m.cost !== undefined && !(isObject(m.cost) && typeof m.cost.input === "number" && typeof m.cost.output === "number")) {
+      throw new Error(`${where}: "cost" needs numeric "input" and "output"`);
     }
-  }
-  return Object.fromEntries(
-    Object.entries(raw as Record<string, CatalogCost>).map(([id, c]) => [id, { ...c, cacheRead: c.cacheRead ?? 0, cacheWrite: c.cacheWrite ?? 0 }]),
-  );
+    const cost = m.cost ? { cacheRead: 0, cacheWrite: 0, ...(m.cost as object) } : undefined;
+    return { ...(m as object), provider: PRESETS, id, cost } as CatalogModel;
+  });
 }
 
 export class SettingsDir {
   readonly dir: string;
-  readonly settingsPath: string;
-  readonly pricesPath: string;
+  readonly providersPath: string;
+  readonly presetsPath: string;
 
   constructor(dir: string) {
     this.dir = dir;
-    this.settingsPath = join(dir, "settings.json");
-    this.pricesPath = join(dir, "prices.json");
+    this.providersPath = join(dir, "providers.json");
+    this.presetsPath = join(dir, "model-presets.json");
   }
 
   private read(path: string, seed: string): string {
@@ -126,20 +114,11 @@ export class SettingsDir {
     return readFileSync(path, "utf8");
   }
 
-  load(): { settings: Settings; prices: Prices } {
-    return {
-      settings: parseSettings(this.read(this.settingsPath, SETTINGS_TEXT)),
-      prices: parsePrices(this.read(this.pricesPath, PRICES_TEXT)),
-    };
+  providers(): ProviderDef[] {
+    return parseProviders(this.read(this.providersPath, PROVIDERS_TEXT));
   }
 
-  /** Add prices for ids not in prices.json yet, keeping comments and existing entries. */
-  addPrices(entries: Record<string, CatalogCost>) {
-    const text = this.read(this.pricesPath, PRICES_TEXT);
-    const existing = parsePrices(text);
-    const edits = Object.entries(entries)
-      .filter(([id]) => !(id in existing))
-      .map(([id, cost]) => [[id], cost] as [string[], unknown]);
-    if (edits.length) writeFileSync(this.pricesPath, applyJsonEdits(text, edits));
+  presets(): CatalogModel[] {
+    return parsePresets(this.read(this.presetsPath, PRESETS_TEXT));
   }
 }

@@ -4,8 +4,8 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initTheme } from "@earendil-works/pi-coding-agent";
-import { parsePrices, SettingsDir } from "../src/config.ts";
-import { relayFlow } from "../src/flow.ts";
+import { SettingsDir } from "../src/config.ts";
+import { addRelay, removeRelay, repriceRelay } from "../src/flow.ts";
 import { Store } from "../src/store.ts";
 import { Checklist } from "../src/ui.ts";
 import { GOOD_KEY, startRelay } from "./relay.ts";
@@ -60,70 +60,80 @@ after(() => {
   relay.server.close();
 });
 
-test("new relay: key → models → discount → per-model protocol, specs and prices", async () => {
+function setup(providers: string, presets?: string) {
   const root = mkdtempSync(join(tmpdir(), "pi-relay-"));
   const store = new Store(root);
   const dir = new SettingsDir(join(root, "extensions", "pi-relay"));
-  const { ctx, notes, confirms } = makeCtx({ select: ["+ Add"], input: [`${relay.url}/v1`, "relay", GOOD_KEY, "50%"], keys: [CTRL_A, ENTER] });
-  await relayFlow(store, dir, ctx);
+  dir.providers(); // seed both files
+  dir.presets();
+  writeFileSync(dir.providersPath, providers);
+  if (presets) writeFileSync(dir.presetsPath, presets);
+  return { store, dir };
+}
+
+test("add-relay: provider → key → models → presets → multiplier → models.json", async () => {
+  const { store, dir } = setup(
+    `{ "fan": { "name": "Fan", "baseUrl": "${relay.url}/v1", "api": "openai-completions" } }`,
+    `{ "deepseek-flash": { "maxTokens": 8000, "cost": { "input": 1, "output": 4 } } }`,
+  );
+  const { ctx, notes, confirms } = makeCtx({ select: ["fan"], input: [GOOD_KEY, "50%"], keys: [CTRL_A, ENTER] });
+  await addRelay(store, dir, ctx);
   assert.deepEqual(notes.filter(([l]) => l === "error"), []);
   assert.match(confirms[0], /claude-opus-5-5: \$4 \/ \$20 \(anthropic\) → \$2 \/ \$10/);
+  assert.match(confirms[0], /deepseek-flash: \$1 \/ \$4 \(model-presets.json\) → \$0.5 \/ \$2/);
+  assert.match(confirms[0], /text-embedding-3-large: no official price/);
 
-  const p = store.readModels().providers.relay;
+  const p = store.readModels().providers.fan;
+  assert.deepEqual([p.name, p.baseUrl, p.api, p.apiKey], ["Fan", `${relay.url}/v1`, "openai-completions", GOOD_KEY]);
   const byId = Object.fromEntries(p.models!.map((m: any) => [m.id, m]));
-  assert.equal(p.apiKey, GOOD_KEY);
-  assert.equal(p.api, "openai-completions");
-  assert.equal(p.baseUrl, `${relay.url}/v1`);
-  assert.equal(byId["claude-opus-5-5"].api, "anthropic-messages");
-  assert.equal(byId["claude-opus-5-5"].baseUrl, relay.url);
+  assert.equal(byId["claude-opus-5-5"].api, undefined); // the provider's protocol applies to every model
   assert.equal(byId["claude-opus-5-5"].contextWindow, 1000000);
-  assert.deepEqual(byId["claude-opus-5-5"].thinkingLevelMap, { off: null, xhigh: "xhigh", max: "max" });
+  assert.equal(byId["claude-opus-5-5"].thinkingLevelMap, undefined); // Anthropic levels do not apply over openai-completions
   assert.deepEqual(byId["claude-opus-5-5"].cost, { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 });
-  assert.equal(byId["gpt-6.2-sol"].api, "openai-responses");
-  assert.equal(byId["gemini-4-hydrogen"].baseUrl, `${relay.url}/v1beta`);
-  assert.equal(byId["deepseek-flash"].api, undefined);
-  const recorded = parsePrices(readFileSync(dir.pricesPath, "utf8"));
-  assert.deepEqual(Object.keys(recorded).sort(), ["claude-opus-5-5", "deepseek-flash", "gemini-4-hydrogen", "gpt-6.2-sol"]);
-  assert.match(readFileSync(dir.pricesPath, "utf8"), /^\/\/ Official prices/);
+  assert.deepEqual(byId["deepseek-flash"], { id: "deepseek-flash", name: "deepseek-flash", reasoning: true, input: ["text"], contextWindow: 1000000, maxTokens: 8000, cost: { input: 0.5, output: 2, cacheRead: 0, cacheWrite: 0 } });
   assert.deepEqual(byId["text-embedding-3-large"], { id: "text-embedding-3-large", name: "text-embedding-3-large", reasoning: true, input: ["text", "image"], contextWindow: 1048576, maxTokens: 65536 });
 });
 
-test("existing relay: keeps the key and user edits, removes unticked models", async () => {
-  const root = mkdtempSync(join(tmpdir(), "pi-relay-"));
-  const store = new Store(root);
-  const dir = new SettingsDir(join(root, "extensions", "pi-relay"));
-  store.editModels([[["providers", "relay"], { baseUrl: `${relay.url}/v1`, api: "openai-completions", apiKey: GOOD_KEY, models: [{ id: "deepseek-flash", name: "My DS", maxTokens: 1000 }, { id: "retired" }] }]]);
+test("add-relay again: keeps the key, name and current multiplier, removes unticked models", async () => {
+  const { store, dir } = setup(`{ "fan": { "baseUrl": "${relay.url}/v1", "api": "openai-completions" } }`);
+  store.editModels([[["providers", "fan"], { baseUrl: `${relay.url}/v1`, api: "openai-completions", apiKey: GOOD_KEY, models: [{ id: "deepseek-flash", name: "My DS", cost: { input: 0.15, output: 0.6 } }, { id: "retired" }] }]]);
   // List: remote models first, then "retired" (not offered). Untick retired via the filter.
-  const { ctx, notes } = makeCtx({ select: ["relay"], input: ["", ""], keys: [..."retired", " ", ENTER] });
-  await relayFlow(store, dir, ctx);
-  assert.deepEqual(notes, [["info", "relay: 1 models configured (0 new, 1 removed). Use /model to switch."]]);
-  const p = store.readModels().providers.relay;
+  const { ctx, notes } = makeCtx({ select: ["fan"], input: ["", ""], keys: [..."retired", " ", ENTER] });
+  await addRelay(store, dir, ctx);
+  assert.deepEqual(notes, [["info", "fan: 1 models configured (0 new, 1 removed). Use /model to switch."]]);
+  const p = store.readModels().providers.fan;
   assert.equal(p.apiKey, GOOD_KEY);
-  assert.deepEqual(p.models!.map((m) => [m.id, m.name, m.maxTokens, m.cost]), [["deepseek-flash", "My DS", 1000, undefined]]);
+  assert.deepEqual(p.models!.map((m) => [m.id, m.name, m.maxTokens, m.cost]), [["deepseek-flash", "My DS", 384000, { input: 0.15, output: 0.6, cacheRead: 0.015, cacheWrite: 0.1875 }]]);
 });
 
-test("settings folder drives protocols, rules and prices", async () => {
-  const root = mkdtempSync(join(tmpdir(), "pi-relay-"));
-  const store = new Store(root);
-  const dir = new SettingsDir(join(root, "extensions", "pi-relay"));
-  dir.load(); // seed
-  writeFileSync(dir.settingsPath, `{ "protocols": { "*": "openai-completions" }, "catalog": false, "defaults": { "maxTokens": 8000 }, "rules": [{ "match": "deepseek-*", "set": { "reasoning": false } }] }`);
-  writeFileSync(dir.pricesPath, `// mine\n{ "deepseek-*": { "input": 1, "output": 4 } }\n`);
-  const { ctx, confirms } = makeCtx({ select: ["+ Add"], input: [relay.url, "r2", GOOD_KEY, "0.5"], keys: [CTRL_A, CTRL_A, ..."deepseek", " ", ENTER] });
-  await relayFlow(store, dir, ctx);
-  assert.match(confirms[0], /deepseek-flash: \$1 \/ \$4 \(prices.json\) → \$0.5 \/ \$2/);
-  const p = store.readModels().providers.r2;
-  assert.equal(p.api, "openai-completions");
-  assert.deepEqual(p.models, [{ id: "deepseek-flash", name: "deepseek-flash", maxTokens: 8000, cost: { input: 0.5, output: 2, cacheRead: 0, cacheWrite: 0 }, reasoning: false }]);
-  assert.equal(readFileSync(dir.pricesPath, "utf8"), `// mine\n{ "deepseek-*": { "input": 1, "output": 4 } }\n`);
+test("add-relay points to providers.json when it is empty, and reports broken files", async () => {
+  const { store, dir } = setup(`{}`);
+  const a = makeCtx({ select: [], input: [], keys: [] });
+  await addRelay(store, dir, a.ctx);
+  assert.match(a.notes[0][1], /No relays yet\. Add them to .*providers\.json/);
+  writeFileSync(dir.providersPath, `{ "x": `);
+  const b = makeCtx({ select: [], input: [], keys: [] });
+  await addRelay(store, dir, b.ctx);
+  assert.match(b.notes[0][1], /providers.json: .* at line 1/);
 });
 
-test("a broken settings.json stops the flow with a clear message", async () => {
-  const root = mkdtempSync(join(tmpdir(), "pi-relay-"));
-  const dir = new SettingsDir(join(root, "extensions", "pi-relay"));
-  dir.load();
-  writeFileSync(dir.settingsPath, `{ "protocols": `);
-  const { ctx, notes } = makeCtx({ select: [], input: [], keys: [] });
-  await relayFlow(new Store(root), dir, ctx);
-  assert.match(notes[0][1], /settings.json: .* at line 1/);
+test("reprice-relay re-prices from official prices and leaves unknown models alone", async () => {
+  const { store, dir } = setup(`{}`);
+  store.editModels([[["providers", "fan"], { baseUrl: "https://x/v1", api: "openai-completions", apiKey: "k", models: [{ id: "claude-opus-5-5", cost: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 } }, { id: "mystery", cost: { input: 9, output: 9 } }] }]]);
+  const { ctx, confirms, notes } = makeCtx({ select: ["fan"], input: ["0.8"], keys: [] });
+  await repriceRelay(store, dir, ctx);
+  assert.match(confirms[0], /claude-opus-5-5: \$2 \/ \$10 → \$3.2 \/ \$16/);
+  assert.match(confirms[0], /mystery: no official price, unchanged/);
+  assert.deepEqual(notes.at(-1), ["info", "fan: prices updated to ×0.8."]);
+  const models = store.readModels().providers.fan.models!;
+  assert.deepEqual(models[0].cost, { input: 3.2, output: 16, cacheRead: 0.32, cacheWrite: 4 });
+  assert.deepEqual(models[1].cost, { input: 9, output: 9 });
+});
+
+test("remove-relay removes the provider after confirmation", async () => {
+  const { store } = setup(`{}`);
+  store.editModels([[["providers", "fan"], { baseUrl: "https://x/v1", api: "openai-completions", apiKey: "k", models: [{ id: "m" }] }]]);
+  const { ctx } = makeCtx({ select: ["fan"], input: [], keys: [], confirm: [true] });
+  await removeRelay(store, ctx);
+  assert.equal(store.readModels().providers.fan, undefined);
 });

@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseJsonc, setJsonValue, stringifyCompact } from "../src/jsonc.ts";
-import { parseDiscount } from "../src/flow.ts";
+import { parseMultiplier } from "../src/flow.ts";
 import { Store } from "../src/store.ts";
 
 test("setJsonValue keeps comments and formatting of untouched parts", () => {
@@ -39,12 +39,12 @@ test("parseJsonc reports the line of a syntax error", () => {
   assert.throws(() => parseJsonc(`{\n  "a": 1,\n  "b": \n}`, "models.json"), /models\.json: .* line 4/);
 });
 
-test("parseDiscount accepts numbers and percents", () => {
-  assert.equal(parseDiscount("0.5"), 0.5);
-  assert.equal(parseDiscount("50%"), 0.5);
-  assert.equal(parseDiscount("x0.8"), 0.8);
-  assert.equal(parseDiscount(""), undefined);
-  assert.equal(parseDiscount("abc"), null);
+test("parseMultiplier accepts numbers and percents", () => {
+  assert.equal(parseMultiplier("0.5"), 0.5);
+  assert.equal(parseMultiplier("50%"), 0.5);
+  assert.equal(parseMultiplier("x0.8"), 0.8);
+  assert.equal(parseMultiplier(""), undefined);
+  assert.equal(parseMultiplier("abc"), null);
 });
 
 test("Store backs up before writing and restores", () => {
