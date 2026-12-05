@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { basename, join } from "node:path";
 import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { bodyLines, firstLine, formatDuration, isDisabled, lastAssistantText, osascriptArgs, parseThreshold, shouldNotify, terminalBundleId, terminalSequence } from "./format.ts";
+import { formatDuration, isDisabled, osascriptArgs, runStats, summaryBody, tildePath, parseThreshold, shouldNotify, terminalBundleId, terminalSequence } from "./format.ts";
 import { frontmostBundleId, prepareToast, showToast } from "./toast.ts";
 
 function system(title: string, body: string): void {
@@ -21,7 +21,8 @@ export default function (pi: ExtensionAPI) {
   const terminal = process.platform === "darwin" ? terminalBundleId(process.env) : undefined;
   const useToast = process.platform === "darwin" && process.env.PI_NOTIFY_STYLE !== "system";
   let runStart: number | undefined;
-  let lastText = "";
+  let tools = 0;
+  let error = false;
 
   const enabled = () => !isDisabled(process.env.PI_NOTIFY_DISABLE);
   const elapsed = () => (runStart === undefined ? 0 : Date.now() - runStart);
@@ -30,10 +31,12 @@ export default function (pi: ExtensionAPI) {
     const front = await frontmostBundleId();
     return front === undefined ? undefined : front === terminal;
   };
-  const send = (cwd: string, body: string, meta: string) => {
-    const project = basename(cwd);
-    const toast = useToast && showToast({ title: project, meta, body: bodyLines(body) || "Done" }, terminal);
-    if (!toast) system(`pi · ${project}`, firstLine(body) || "Done");
+  const send = (ctx: { cwd: string; model?: { id: string; name?: string } }, meta: string, status?: string) => {
+    const project = basename(ctx.cwd);
+    const model = ctx.model ? ctx.model.name || ctx.model.id : undefined;
+    const body = summaryBody({ cwd: tildePath(ctx.cwd, process.env.HOME), model, tools, status });
+    const toast = useToast && showToast({ title: project, meta, body }, terminal);
+    if (!toast) system(`pi · ${project} · ${meta.replace(/^pi · /, "")}`, body.replace(/\n/g, " · "));
   };
 
   pi.on("session_start", async (_e, ctx) => {
@@ -47,23 +50,25 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("agent_end", async (event) => {
-    const text = lastAssistantText(event.messages);
-    if (text) lastText = text;
+    const stats = runStats(event.messages);
+    tools += stats.tools;
+    error = stats.error;
   });
 
   // agent_settled = pi will not continue on its own; carries `aborted`.
   pi.on("agent_settled", async (event, ctx) => {
     const ms = elapsed();
-    const text = lastText;
+    const failed = error;
     runStart = undefined;
-    lastText = "";
-    if (event.aborted || !ctx.hasUI || !enabled()) return;
-    if (shouldNotify(ms, await focused(), explicitThreshold)) send(ctx.cwd, text, `pi · ${formatDuration(ms)}`);
+    if (event.aborted || !ctx.hasUI || !enabled()) { tools = 0; error = false; return; }
+    if (shouldNotify(ms, await focused(), explicitThreshold)) send(ctx, `pi · ${failed ? "failed" : "done"} · ${formatDuration(ms)}`, failed ? "⚠ Ended with an error" : undefined);
+    tools = 0;
+    error = false;
   });
 
   // Blocking UI prompt (e.g. ask_user): the agent is waiting on the user.
   pi.on("ui_prompt_start", async (event, ctx) => {
     if (!ctx.hasUI || !enabled() || runStart === undefined) return;
-    if (shouldNotify(elapsed(), await focused(), explicitThreshold)) send(ctx.cwd, event.title || "Waiting for input", "pi · needs input");
+    if (shouldNotify(elapsed(), await focused(), explicitThreshold)) send(ctx, `pi · needs input · ${formatDuration(elapsed())}`, `❓ ${event.title || "Waiting for input"}`);
   });
 }

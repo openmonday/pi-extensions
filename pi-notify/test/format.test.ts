@@ -47,3 +47,12 @@ test("terminalSequence strips sequence terminators from user text", () => {
   assert.ok(seq.includes("777;notify;pi;a b ]c d\x07"));
   assert.equal(seq.split("\x1b").length, 3); // only our two OSC introducers
 });
+
+test("summaryBody / runStats / tildePath", async () => {
+  const { summaryBody, runStats, tildePath } = await import("../src/format.ts");
+  assert.equal(tildePath("/Users/a/x", "/Users/a"), "~/x");
+  assert.equal(tildePath("/Users/ab", "/Users/a"), "/Users/ab");
+  assert.deepEqual(runStats([{ role: "assistant", content: [{ type: "toolCall" }, { type: "toolCall" }] }, { role: "assistant", content: [], stopReason: "error" }]), { tools: 2, error: true });
+  assert.equal(summaryBody({ cwd: "~/p", model: "Opus", tools: 1 }), "~/p\nOpus · 1 tool call");
+  assert.equal(summaryBody({ cwd: "~/p", tools: 0, status: "⚠ x" }), "⚠ x\n~/p");
+});

@@ -103,3 +103,27 @@ export function formatDuration(ms: number): string {
   const s = Math.round(ms / 1000);
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 }
+
+/** Replace the home directory prefix with `~`. */
+export function tildePath(path: string, home: string | undefined): string {
+  return home && (path === home || path.startsWith(home + "/")) ? "~" + path.slice(home.length) : path;
+}
+
+/** Count tool calls in assistant messages and whether the last assistant message ended in an error. */
+export function runStats(messages: readonly unknown[]): { tools: number; error: boolean } {
+  let tools = 0;
+  let error = false;
+  for (const raw of messages) {
+    const m = raw as Msg & { stopReason?: string };
+    if (m?.role !== "assistant") continue;
+    if (Array.isArray(m.content)) tools += m.content.filter((p) => p?.type === "toolCall").length;
+    error = m.stopReason === "error";
+  }
+  return { tools, error };
+}
+
+/** Short, glanceable toast body: where, which model, how much work. No reply text. */
+export function summaryBody(info: { cwd: string; model?: string; tools: number; status?: string }): string {
+  const work = [info.model, info.tools ? `${info.tools} tool call${info.tools === 1 ? "" : "s"}` : undefined].filter(Boolean).join(" · ");
+  return [info.status, info.cwd, work].filter(Boolean).join("\n");
+}
