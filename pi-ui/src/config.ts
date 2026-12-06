@@ -16,6 +16,10 @@ export type Options = {
 	animations: boolean;
 	/** Claude Code style tool cards: one line call, focused result, unified diff. */
 	toolCards: boolean;
+	/** Automatically fold consecutive non-diff tool calls into a minimalist `Multiple Tools` tree. */
+	toolGrouping: boolean;
+	/** Minimalist borderless user messages with `❯ ` prefix matching output & editor style. */
+	userMessage: boolean;
 	/** Register `/context`. */
 	contextCommand: boolean;
 };
@@ -26,6 +30,8 @@ export const DEFAULT_OPTIONS: Options = {
 	editorPrefix: true,
 	animations: true,
 	toolCards: true,
+	toolGrouping: true,
+	userMessage: true,
 	contextCommand: true,
 };
 
@@ -46,6 +52,12 @@ export const config = {
 	},
 	get toolCards(): boolean {
 		return current.toolCards;
+	},
+	get toolGrouping(): boolean {
+		return current.toolGrouping;
+	},
+	get userMessage(): boolean {
+		return current.userMessage;
 	},
 	get contextCommand(): boolean {
 		return current.contextCommand;

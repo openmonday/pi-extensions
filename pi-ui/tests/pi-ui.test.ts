@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CustomEditor, discoverAndLoadExtensions, type ExtensionAPI, type ToolRendererResolver } from "@earendil-works/pi-coding-agent";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import {
+	AssistantMessageComponent,
+	CustomEditor,
+	ToolExecutionComponent,
+	UserMessageComponent,
+	discoverAndLoadExtensions,
+	initTheme,
+	type ExtensionAPI,
+	type ToolRendererResolver,
+} from "@earendil-works/pi-coding-agent";
+import { CombinedAutocompleteProvider, Container, Spacer, visibleWidth } from "@earendil-works/pi-tui";
 import piUi, {
 	DEFAULT_OPTIONS,
 	MASCOT_DESIGN_COUNT,
@@ -9,6 +18,7 @@ import piUi, {
 	MASCOT_MAX_WIDTH,
 	MASCOT_ROW_COUNT,
 	MASCOT_WIDTH,
+	ToolGroupComponent,
 	WORKING_STAR_GLYPHS,
 	WORKING_STAR_INTERVAL_MS,
 	collectContextParts,
@@ -23,6 +33,7 @@ import piUi, {
 	formatContextReport,
 	formatSummary,
 	formatToolDuration,
+	formatUserMessageLines,
 	headerSceneWidth,
 	cacheHitRate,
 	contextGauge,
@@ -31,6 +42,8 @@ import piUi, {
 	shortenPath,
 	tailPath,
 	indentContinuationLine,
+	installToolGrouping,
+	installUserMessageStyle,
 	installWorkingIndicator,
 	mascotDesignName,
 	mascotFrame,
@@ -47,7 +60,6 @@ import piUi, {
 	truncatePathToWidth,
 	workingIndicatorFrames,
 } from "../src/index.ts";
-import { CombinedAutocompleteProvider } from "@earendil-works/pi-tui";
 
 /** Theme stub: keeps text readable while still proving color helpers were used. */
 function themeSpy() {
@@ -126,8 +138,7 @@ test("registers only the public surfaces: /context and one tool renderer resolve
 
 	assert.deepEqual([...commands.keys()], ["context"]);
 	assert.equal(toolRenderers.length, 1);
-	// No prototype patching anywhere: the only hook is session_start.
-	assert.deepEqual([...events.keys()], ["session_start"]);
+	assert.deepEqual([...events.keys()], ["session_start", "session_shutdown"]);
 });
 
 test("switches disable features and unknown keys are ignored", () => {
@@ -234,7 +245,7 @@ test("loads cleanly through Pi's extension loader without calling action methods
 	assert.equal(result.extensions.length, 1);
 	assert.deepEqual([...result.extensions[0]!.commands.keys()], ["context"]);
 	assert.equal(result.extensions[0]!.toolRenderers?.length, 1);
-	assert.deepEqual([...result.extensions[0]!.handlers.keys()], ["session_start"]);
+	assert.deepEqual([...result.extensions[0]!.handlers.keys()], ["session_start", "session_shutdown"]);
 });
 
 test("every moon design keeps a constant row count, adapts to width, and loops smoothly", () => {
@@ -622,6 +633,114 @@ test("tool cards restore 46be1b6 self-shell style across built-in, MCP, codemode
 	assert.match(truncatePathToWidth("src/very/long/nested/directory/file.ts", 22), /file\.ts$/);
 	assert.equal(failureSummaryText("This operation was aborted"), "Operation aborted");
 	assert.equal(formatToolDuration(65_000), "1m 5s");
+});
+
+test("tool grouping automatically folds consecutive non-diff tools into a minimalist Multiple Tools tree", async () => {
+	initTheme();
+	const { createToolRenderers } = await import("../src/tools.ts");
+	const resolver = createToolRenderers();
+	const theme = themeSpy();
+	const hooks = installToolGrouping(() => true);
+	hooks.setTheme(theme as never);
+
+	try {
+		const chat = new Container();
+		const fakeUi = { requestRender() {} } as never;
+
+		const makeTool = (name: string, args: Record<string, unknown>, result: Record<string, unknown>) => {
+			const def = resolver(name, () => undefined);
+			const comp = new ToolExecutionComponent(name, `id-${name}-${Math.random()}`, args, {}, def as never, fakeUi, "/repo");
+			comp.updateResult(result as never, false);
+			return comp;
+		};
+
+		const t1 = makeTool("read", { path: "/repo/src/a.ts" }, { content: [{ type: "text", text: "a\nb\nc" }], isError: false });
+		const t2 = makeTool("bash", { command: "npm test" }, { content: [{ type: "text", text: "ok" }], isError: false, durationMs: 1200 });
+		const emptyAssistant = new AssistantMessageComponent(undefined, false, undefined, "Thinking...", 1, []);
+		const t3 = makeTool("read", { path: "/repo/src/b.ts" }, { content: [{ type: "text", text: "x\ny" }], isError: false });
+		const editTool = makeTool(
+			"edit",
+			{ path: "/repo/src/a.ts", edits: [{ oldText: "a", newText: "b" }] },
+			{ details: { diff: "-1 a\n+1 b" }, content: [], isError: false },
+		);
+
+		chat.addChild(t1);
+		chat.addChild(new Spacer(1));
+		chat.addChild(t2);
+		chat.addChild(emptyAssistant);
+		chat.addChild(t3);
+		chat.addChild(editTool);
+
+		// Consecutive non-diff tools (even across Spacer / empty AssistantMessageComponent) fold into one ToolGroupComponent;
+		// edit stays standalone right after.
+		const groups = chat.children.filter((c) => c instanceof ToolGroupComponent);
+		assert.equal(groups.length, 1);
+		assert.equal(groups[0]!.children.length, 3);
+		assert.equal(chat.children.at(-1), editTool);
+
+		const collapsed = plain(groups[0]!.render(100).join("\n"));
+		assert.match(collapsed, /● Multiple Tools: 3 done · 1\.2s · Read×2, Bash×1 · click to expand/);
+		assert.match(collapsed, /├ ✓ Read src\/a\.ts · 3 lines/);
+		assert.match(collapsed, /├ ✓ Bash npm test · 1\.2s/);
+		assert.match(collapsed, /└ ✓ Read src\/b\.ts · 2 lines/);
+
+		// Clicking toggles expanded view natively.
+		const clickResult = groups[0]!.handleMouse({
+			type: "click",
+			button: "left",
+			x: 2,
+			y: 1,
+			screenX: 2,
+			screenY: 1,
+			width: 100,
+			height: 5,
+			shift: false,
+			alt: false,
+			ctrl: false,
+		});
+		assert.equal(clickResult?.handled, true);
+		assert.equal(clickResult?.target.component, groups[0]);
+		assert.equal(groups[0]!.expanded, true);
+		const expanded = plain(groups[0]!.render(100).join("\n"));
+		assert.match(expanded, /click to collapse/);
+		assert.match(expanded, /├ ✓ Read src\/a\.ts/);
+		assert.ok(!expanded.includes("✓ ✓") && !expanded.includes("✓  ✓"), "no duplicate status icon");
+		assert.match(expanded, /├ Input/);
+		assert.match(expanded, /└ Output/);
+
+		// Shutdown cleanly ungroups and restores original children.
+		hooks.shutdown();
+		assert.equal(chat.children.some((c) => c instanceof ToolGroupComponent), false);
+		assert.ok(chat.children.includes(t1));
+		assert.ok(chat.children.includes(t2));
+		assert.ok(chat.children.includes(t3));
+	} finally {
+		hooks.shutdown();
+	}
+});
+
+test("user messages render borderless with a subtle ❯ prefix and hanging indent matching output style", () => {
+	initTheme();
+	const theme = themeSpy();
+	const formatted = formatUserMessageLines(["hello world", "second line"], 1, 40, (t) => t);
+	assert.deepEqual(formatted, [" ❯ hello world", "   second line"]);
+
+	const hooks = installUserMessageStyle(() => true);
+	hooks.setTheme(theme as never);
+	try {
+		const msg = new UserMessageComponent("first line\n\nsecond line", undefined, 1);
+		const raw = msg.render(40);
+		// Preserves OSC 133 prompt zone markers on first and last lines.
+		assert.ok(raw[0]!.startsWith("\x1b]133;A\x07"));
+		assert.ok(raw.at(-1)!.includes("\x1b]133;B\x07\x1b]133;C\x07"));
+		// No shaded background slab or top/bottom blank padding rows.
+		const clean = raw.map((l) => l.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*\x07)/g, "").trimEnd());
+		assert.equal(clean[0], " ❯ first line");
+		assert.equal(clean.at(-1), "   second line");
+		assert.ok(!raw.some((l) => /\x1b\[48;/.test(l)), "no background fill slab");
+	} finally {
+		hooks.shutdown();
+	}
 });
 
 test("footer groups by question and degrades without cutting words", () => {

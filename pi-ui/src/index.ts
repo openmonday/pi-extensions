@@ -1,16 +1,15 @@
 /**
- * pi-ui — Claude Code feel for Pi, built only on the public extension API.
+ * pi-ui — minimalist Claude Code feel for Pi.
  *
  * What it installs:
  *   1. startup header with an animated Braille moon, one design
  *      picked at random per session                           ctx.ui.setHeader
  *   2. `❯ ` prompt prefix with two column hanging indent      ctx.ui.setEditorComponent
- *   3. Claude Code working indicator and message              ctx.ui.setWorkingIndicator / setWorkingMessage
+ *   3. Claude Code breathing star working indicator           ctx.ui.setWorkingIndicator / setWorkingMessage
  *   4. two line footer (path · branch · model / tokens · context · cost)  ctx.ui.setFooter
- *   5. tool cards for edit / write / bash / read              pi.registerToolRenderer
- *   6. `/context`                                             pi.registerCommand + ctx.getContextUsage
- *
- * No prototype patching, no private fields, no mouse or scroll reimplementation.
+ *   5. borderless tool cards + auto-grouped `Multiple Tools`  pi.registerToolRenderer + tool-group
+ *   6. minimalist borderless `❯ ` user messages               user-message
+ *   7. `/context`                                             pi.registerCommand + ctx.getContextUsage
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -19,10 +18,14 @@ import contextCommand from "./context.ts";
 import { installWorkingIndicator, installPromptEditor } from "./editor.ts";
 import { createFooterComponent } from "./footer.ts";
 import { createHeaderComponent } from "./header.ts";
+import { installToolGrouping, type ToolGroupingHooks } from "./tool-group.ts";
 import { createToolRenderers } from "./tools.ts";
+import { installUserMessageStyle, type UserMessageHooks } from "./user-message.ts";
 
 export default function piUi(pi: ExtensionAPI, overrides?: Partial<Options>): void {
 	setOptions(overrides);
+	let toolGrouping: ToolGroupingHooks | undefined;
+	let userMessage: UserMessageHooks | undefined;
 
 	// Everything visual is installed per session: Pi resets extension UI between sessions.
 	pi.on("session_start", async (_event, ctx) => {
@@ -48,11 +51,24 @@ export default function piUi(pi: ExtensionAPI, overrides?: Partial<Options>): vo
 
 		installWorkingIndicator(ctx, config.animations);
 
+		toolGrouping ??= installToolGrouping(() => config.toolCards && config.toolGrouping);
+		toolGrouping.setTheme(ctx.ui.theme);
+
+		userMessage ??= installUserMessageStyle(() => config.userMessage);
+		userMessage.setTheme(ctx.ui.theme);
+
 		// Deferred one tick so editors other extensions install in their own session_start land first;
 		// the wrapper then sits outside them and the `❯ ` prefix survives.
 		setTimeout(() => {
 			if (ctx.hasUI) installPromptEditor(ctx, config.editorPrefix);
 		}, 0);
+	});
+
+	pi.on("session_shutdown", async () => {
+		toolGrouping?.shutdown();
+		toolGrouping = undefined;
+		userMessage?.shutdown();
+		userMessage = undefined;
 	});
 
 	if (config.toolCards) {
@@ -65,6 +81,8 @@ export default function piUi(pi: ExtensionAPI, overrides?: Partial<Options>): vo
 // Exported for tests and for anyone building their own wiring around the pieces.
 export { collectContextParts, contextHealth, formatContextReport, resolveUsedTokens, summarizeUsage } from "./context.ts";
 export { createToolRenderers } from "./tools.ts";
+export { ToolGroupComponent, installToolGrouping } from "./tool-group.ts";
+export { formatUserMessageLines, installUserMessageStyle } from "./user-message.ts";
 export {
 	computeInlineSpans,
 	formatSummary,
