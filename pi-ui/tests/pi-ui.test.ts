@@ -9,21 +9,29 @@ import piUi, {
 	MASCOT_MAX_WIDTH,
 	MASCOT_ROW_COUNT,
 	MASCOT_WIDTH,
+	WORKING_STAR_GLYPHS,
+	WORKING_STAR_INTERVAL_MS,
 	collectContextParts,
+	computeInlineSpans,
 	config,
 	contextHealth,
 	createEditorFactory,
 	createHeaderComponent,
 	decorateEditor,
+	displayPath,
+	failureSummaryText,
 	formatContextReport,
 	formatSummary,
+	formatToolDuration,
 	headerSceneWidth,
 	cacheHitRate,
 	contextGauge,
 	renderFooter,
+	resolveDiffPalette,
 	shortenPath,
 	tailPath,
 	indentContinuationLine,
+	installWorkingIndicator,
 	mascotDesignName,
 	mascotFrame,
 	mascotFrameCount,
@@ -36,6 +44,8 @@ import piUi, {
 	setOptions,
 	summarizeDiff,
 	summarizeUsage,
+	truncatePathToWidth,
+	workingIndicatorFrames,
 } from "../src/index.ts";
 import { CombinedAutocompleteProvider } from "@earendil-works/pi-tui";
 
@@ -383,13 +393,44 @@ test("editor factory tags the wrapped factory for pi-trans and preserves the cha
 	assert.deepEqual(out, ["a", "❯ text", "b"]);
 });
 
-test("parseDiff handles Pi's numbered rows, hunks and omissions", () => {
-	const rows = parseDiff(["-12 const a = 1;", "+12 const a = 2;", "   ...", "@@ -1 +1 @@", " 13 tail"].join("\n"));
+test("working indicator uses Claude's breathing star frames", () => {
+	const theme = themeSpy();
+	const animated = workingIndicatorFrames(theme as never, true);
+	const expectedGlyphs = [...WORKING_STAR_GLYPHS, ...[...WORKING_STAR_GLYPHS].reverse()];
+	assert.deepEqual(animated.map(plain), expectedGlyphs);
+
+	const staticFrames = workingIndicatorFrames(theme as never, false);
+	assert.deepEqual(staticFrames.map(plain), ["✽"]);
+
+	let installedIndicator: { frames?: string[]; intervalMs?: number } | undefined;
+	let installedMessage: string | undefined;
+	installWorkingIndicator(
+		{
+			ui: {
+				theme,
+				setWorkingIndicator(options: { frames?: string[]; intervalMs?: number }) {
+					installedIndicator = options;
+				},
+				setWorkingMessage(message: string) {
+					installedMessage = message;
+				},
+			},
+		} as never,
+		true,
+	);
+	assert.equal(installedIndicator?.frames?.length, expectedGlyphs.length);
+	assert.equal(installedIndicator?.intervalMs, WORKING_STAR_INTERVAL_MS);
+	assert.equal(installedMessage, "Working");
+});
+
+test("parseDiff handles Pi's numbered rows, hunks, omissions, inline spans, and light/dark palettes", () => {
+	const rows = parseDiff(["-12 const a = 1;", "+12 const a = 2;", "   ...", "@@ -1 +1 @@", " 13 tail", "   ..."].join("\n"));
 	assert.deepEqual(
 		rows.map((row) => [row.kind, row.lineNumber, row.content]),
 		[
 			["remove", 12, "const a = 1;"],
 			["add", 12, "const a = 2;"],
+			["omission", null, "…"],
 			["meta", null, "@@ -1 +1 @@"],
 			["context", 13, "tail"],
 		],
@@ -397,6 +438,26 @@ test("parseDiff handles Pi's numbered rows, hunks and omissions", () => {
 	assert.deepEqual(summarizeDiff(rows), { added: 1, removed: 1 });
 	assert.equal(formatSummary({ added: 2, removed: 0 }), "2 added");
 	assert.equal(formatSummary({ added: 0, removed: 0 }), undefined);
+
+	// Word-level inline diff highlights only the changed token.
+	const spans = computeInlineSpans("const count = 1;", "const count = 2;");
+	assert.ok(spans);
+	assert.deepEqual(spans.removed, [{ start: 14, end: 15 }]);
+	assert.deepEqual(spans.added, [{ start: 14, end: 15 }]);
+
+	// Palette adapts to light vs dark themes (high vs low background lightness).
+	const darkPalette = resolveDiffPalette(themeSpy() as never);
+	const lightTheme = {
+		...themeSpy(),
+		colors: {
+			...themeSpy().colors,
+			text: { kind: "rgb" as const, r: 40, g: 40, b: 38 },
+		},
+	};
+	const lightPalette = resolveDiffPalette(lightTheme as never);
+	assert.match(darkPalette.addRowBgAnsi, /^\x1b\[48;2;\d+;\d+;\d+m$/);
+	assert.match(lightPalette.addRowBgAnsi, /^\x1b\[48;2;\d+;\d+;\d+m$/);
+	assert.notEqual(darkPalette.addRowBgAnsi, lightPalette.addRowBgAnsi);
 
 	const written = rowsForContent("one\ntwo\n");
 	assert.deepEqual(
@@ -408,55 +469,159 @@ test("parseDiff handles Pi's numbered rows, hunks and omissions", () => {
 	);
 });
 
-test("tool cards render edit, write, bash and read through public renderers", async () => {
+test("tool cards restore 46be1b6 self-shell style across built-in, MCP, codemode, ask_user, and subagent tools", async () => {
 	const { createToolRenderers } = await import("../src/tools.ts");
 	const resolver = createToolRenderers();
 	const theme = themeSpy();
 
-	const passthrough = { renderShell: "default" as const };
-	const next = () => passthrough;
+	// Tools that already own `renderShell: "self"` stay untouched.
+	const selfOwned = { renderShell: "self" as const };
+	assert.equal(resolver("custom_self", () => selfOwned), selfOwned);
 
-	// Unknown tools keep Pi's renderers untouched.
-	assert.equal(resolver("mcp__server__tool", next), passthrough);
+	// MCP tools get humanized Claude-style `renderShell: "self"` cards instead of raw fallback.
+	const mcp = resolver("mcp__context7__query_docs", () => ({ renderShell: "default" as const }));
+	assert.equal(mcp?.renderShell, "self");
+	const mcpCall = plain(
+		mcp!.renderCall!({ library: "react", query: "hooks" }, theme as never, { isPartial: false } as never).render(80).join("\n"),
+	);
+	assert.match(mcpCall, /✓ MCP Context7 Query Docs react · hooks/);
 
+	// Edit card: relative cwd path, `⎿ +1 -1` header, tinted `▌│` diff rows.
 	const edit = resolver("edit", () => undefined);
-	assert.ok(edit?.renderCall && edit.renderResult);
-	const callLines = plain(edit.renderCall({ path: "/repo/src/app.ts", edits: [{ oldText: "a", newText: "b" }] }, theme as never, {} as never).render(80).join("\n"));
-	assert.match(callLines, /⏺ Update\(\/repo\/src\/app\.ts\)/);
+	assert.equal(edit?.renderShell, "self");
+	const editCall = plain(
+		edit!.renderCall!(
+			{ path: "/repo/src/app.ts", edits: [{ oldText: "a", newText: "b" }] },
+			theme as never,
+			{ cwd: "/repo", isPartial: false } as never,
+		).render(80).join("\n"),
+	);
+	assert.match(editCall, /✓ Edit src\/app\.ts/);
 
-	const resultComponent = edit.renderResult(
+	const editResultRaw = edit!.renderResult!(
 		{ details: { diff: "-12 const a = 1;\n+12 const a = 2;", patch: "" }, content: [] },
 		{ expanded: false, isPartial: false },
 		theme as never,
-		{ args: { path: "/repo/src/app.ts", edits: [] } } as never,
-	);
-	const resultLines = plain(resultComponent.render(80).join("\n"));
-	assert.match(resultLines, /Updated src\/app\.ts \(1 added, 1 removed\)/);
-	assert.match(resultLines, /const a = 1;/);
-	assert.match(resultLines, /const a = 2;/);
+		{ args: { path: "/repo/src/app.ts", edits: [] }, isPartial: false } as never,
+	).render(80).join("\n");
+	assert.match(editResultRaw, /\x1b\[48;2;/, "diff rows carry soft tinted backgrounds");
+	const editResult = plain(editResultRaw);
+	assert.match(editResult, /⎿ \+1 -1/);
+	assert.match(editResult, /12 ▌│ const a = 1;/);
+	assert.match(editResult, /12 ▌│ const a = 2;/);
 
+	// Bash card: live tail preview while running, collapsed summary + expanded Input/Output when settled.
 	const bash = resolver("bash", () => undefined);
-	assert.ok(bash?.renderResult);
-	const bashLines = plain(
-		bash.renderResult({ details: {}, content: [{ type: "text", text: "line 1\nline 2" }] }, { expanded: false, isPartial: false }, theme as never, {
-			args: { command: "ls" },
-		} as never)
-			.render(80)
-			.join("\n"),
+	const bashLive = plain(
+		bash!.renderResult!(
+			{ details: {}, content: [{ type: "text", text: "l1\nl2\nl3\nl4\nl5\nl6\nl7" }] },
+			{ expanded: false, isPartial: true },
+			theme as never,
+			{ args: { command: "npm test" } } as never,
+		).render(80).join("\n"),
 	);
-	assert.match(bashLines, /Output/);
-	assert.match(bashLines, /line 2/);
+	assert.match(bashLive, /… \(2 earlier lines\)/);
+	assert.match(bashLive, /l7/);
 
+	const bashSettled = plain(
+		bash!.renderResult!(
+			{ details: {}, content: [{ type: "text", text: "line 1\nline 2" }] },
+			{ expanded: false, isPartial: false },
+			theme as never,
+			{ args: { command: "ls" }, durationMs: 1200 } as never,
+		).render(80).join("\n"),
+	);
+	assert.match(bashSettled, /⎿ 2 lines returned · 1\.2s/);
+
+	const bashExpanded = plain(
+		bash!.renderResult!(
+			{ details: {}, content: [{ type: "text", text: "line 1\nline 2" }] },
+			{ expanded: true, isPartial: false },
+			theme as never,
+			{ args: { command: "ls" }, durationMs: 420 } as never,
+		).render(80).join("\n"),
+	);
+	assert.match(bashExpanded, /├ Input/);
+	assert.match(bashExpanded, /└ Output · 420ms/);
+
+	// Read card: `Read N lines`.
 	const read = resolver("read", () => undefined);
-	assert.ok(read?.renderResult);
-	const readLines = plain(
-		read.renderResult({ details: {}, content: [{ type: "text", text: "a\nb\nc" }] }, { expanded: false, isPartial: false }, theme as never, {
-			args: { path: "a.ts" },
-		} as never)
+	const readCall = plain(
+		read!.renderCall!({ path: "/repo/src/a.ts", offset: 1, limit: 20 }, theme as never, { cwd: "/repo", isPartial: false } as never)
 			.render(80)
 			.join("\n"),
 	);
-	assert.match(readLines, /3 lines/);
+	assert.match(readCall, /✓ Read src\/a\.ts \(offset=1, limit=20\)/);
+	const readLines = plain(
+		read!.renderResult!(
+			{ details: {}, content: [{ type: "text", text: "a\nb\nc" }] },
+			{ expanded: false, isPartial: false },
+			theme as never,
+			{ args: { path: "a.ts" } } as never,
+		).render(80).join("\n"),
+	);
+	assert.match(readLines, /⎿ Read 3 lines/);
+
+	// Ask User Q&A tree.
+	const ask = resolver("ask_user", () => undefined);
+	const askLines = plain(
+		ask!.renderResult!(
+			{
+				details: {
+					questions: [{ title: "Auth", options: [{ label: "OAuth" }, { label: "API key" }] }],
+					answers: [{ selected: [0] }],
+				},
+				content: [],
+			},
+			{ expanded: false, isPartial: false },
+			theme as never,
+			{ args: { questions: [{}] } } as never,
+		).render(80).join("\n"),
+	);
+	assert.match(askLines, /└ Auth → OAuth/);
+
+	// Codemode nested call tree.
+	const cm = resolver("codemode", () => undefined);
+	const cmLines = plain(
+		cm!.renderResult!(
+			{
+				details: {
+					calls: [
+						{ name: "read", args: { path: "src/a.ts" }, status: "ok", durationMs: 35 },
+						{ name: "bash", args: { command: "npm test" }, status: "ok", durationMs: 1400 },
+					],
+				},
+				content: [{ type: "text", text: "Script completed\nWall time 1.4s\nOutput:\nok" }],
+			},
+			{ expanded: false, isPartial: false },
+			theme as never,
+			{ args: { code: "await tools.read({})" } } as never,
+		).render(80).join("\n"),
+	);
+	assert.match(cmLines, /├ ✓ Read src\/a\.ts/);
+	assert.match(cmLines, /├ ✓ Bash npm test · 1\.4s/);
+	assert.match(cmLines, /└ 1 line output/);
+
+	// Subagent structured progress.
+	const sub = resolver("subagent", () => undefined);
+	const subLines = plain(
+		sub!.renderResult!(
+			{
+				details: { status: "completed", toolUses: 4, durationMs: 6500 },
+				content: [{ type: "text", text: "done" }],
+			},
+			{ expanded: false, isPartial: false },
+			theme as never,
+			{ args: { description: "inspect codebase" } } as never,
+		).render(80).join("\n"),
+	);
+	assert.match(subLines, /⎿ Done · 4 tool uses · 6\.5s/);
+
+	// Path & failure utilities.
+	assert.equal(displayPath("/repo/src/deep/file.ts", "/repo"), "src/deep/file.ts");
+	assert.match(truncatePathToWidth("src/very/long/nested/directory/file.ts", 22), /file\.ts$/);
+	assert.equal(failureSummaryText("This operation was aborted"), "Operation aborted");
+	assert.equal(formatToolDuration(65_000), "1m 5s");
 });
 
 test("footer groups by question and degrades without cutting words", () => {

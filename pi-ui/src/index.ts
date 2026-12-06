@@ -65,13 +65,37 @@ export default function piUi(pi: ExtensionAPI, overrides?: Partial<Options>): vo
 // Exported for tests and for anyone building their own wiring around the pieces.
 export { collectContextParts, contextHealth, formatContextReport, resolveUsedTokens, summarizeUsage } from "./context.ts";
 export { createToolRenderers } from "./tools.ts";
-export { formatSummary, parseDiff, renderDiff, rowsForContent, summarizeDiff } from "./diff.ts";
 export {
+	computeInlineSpans,
+	formatSummary,
+	parseDiff,
+	renderDiff,
+	renderDiffHeader,
+	resolveDiffPalette,
+	rowsForContent,
+	summarizeDiff,
+} from "./diff.ts";
+export {
+	classifyToolFailure,
+	displayPath,
+	failureSummaryText,
+	formatToolDuration,
+	humanizeToolLabel,
+	renderExpandedIo,
+	renderToolTitle,
+	toolCallSummary,
+	truncatePathToWidth,
+} from "./tool-format.ts";
+export {
+	WORKING_STAR_GLYPHS,
+	WORKING_STAR_INTERVAL_MS,
 	compactClipboardPaths,
 	createEditorFactory,
 	decorateEditor,
 	indentContinuationLine,
+	installWorkingIndicator,
 	prefixPromptLine,
+	workingIndicatorFrames,
 } from "./editor.ts";
 export { HEADER_INTERVAL_MS, createHeaderComponent, headerSceneWidth, renderHeaderLines } from "./header.ts";
 export {
