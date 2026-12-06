@@ -192,12 +192,14 @@ function createStatsReader(ctx: ExtensionContext): () => FooterStats {
 		const usage = ctx.getContextUsage();
 		const contextWindow = usage?.contextWindow ?? ctx.model?.contextWindow ?? 0;
 		let entryCount = 0;
+		let leafId = "";
 		try {
 			entryCount = ctx.sessionManager.getBranch().length;
+			leafId = ctx.sessionManager.getLeafId?.() ?? "";
 		} catch {
 			entryCount = 0;
 		}
-		const key = `${entryCount}:${contextWindow}:${usage?.tokens ?? "?"}`;
+		const key = `${entryCount}:${leafId}:${contextWindow}:${usage?.tokens ?? "?"}`;
 		if (cached && cachedKey === key) return cached;
 		let totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
 		try {
@@ -217,6 +219,25 @@ function createStatsReader(ctx: ExtensionContext): () => FooterStats {
 		cachedKey = key;
 		return cached;
 	};
+}
+
+/** Serialize every input that affects rendered footer lines so state changes cannot hit stale cache entries. */
+function footerCacheKey(info: FooterInfo, stats: FooterStats, width: number): string {
+	return JSON.stringify([
+		width,
+		info.cwd,
+		info.branch,
+		info.model,
+		info.thinkingLevel ?? "",
+		info.statuses,
+		stats.input,
+		stats.output,
+		stats.cacheRead,
+		stats.cacheWrite,
+		stats.cost,
+		stats.contextUsed,
+		stats.contextWindow,
+	]);
 }
 
 type FooterComponent = {
@@ -245,7 +266,7 @@ export function createFooterComponent(
 		cwd: ctx.cwd ?? process.cwd(),
 		branch: footerData.getGitBranch?.() ?? null,
 		model: ctx.model?.id ?? "",
-		thinkingLevel: (ctx as { thinkingLevel?: string }).thinkingLevel,
+		thinkingLevel: ctx.thinkingLevel,
 		statuses: [...(footerData.getExtensionStatuses?.() ?? new Map()).values()].filter(Boolean),
 	});
 
@@ -253,7 +274,7 @@ export function createFooterComponent(
 		render(width: number): string[] {
 			const stats = readStats();
 			const describe = info();
-			const key = `${width}:${stats.input}:${stats.output}:${stats.cost}:${stats.contextUsed}:${describe.branch}:${describe.statuses.join("|")}`;
+			const key = footerCacheKey(describe, stats, width);
 			if (cachedWidth === width && cachedKey === key) return cached;
 			cached = renderFooter(describe, stats, width, theme);
 			cachedWidth = width;

@@ -26,6 +26,7 @@ import piUi, {
 	config,
 	contextHealth,
 	createEditorFactory,
+	createFooterComponent,
 	createHeaderComponent,
 	decorateEditor,
 	displayPath,
@@ -845,6 +846,62 @@ test("footer groups by question and degrades without cutting words", () => {
 	assert.ok(tailPath("~/projects/agent/pi-extensions", 20).length <= 20);
 	assert.equal(cacheHitRate({ ...stats, cacheRead: 0, cacheWrite: 0 }), null);
 	assert.match(plain(contextGauge(950_000, 1_000_000, theme as never)), /95%/);
+});
+
+test("footer component refreshes model, thinking level, and context window immediately on startup", () => {
+	const theme = themeSpy();
+	let activeModel = { id: "claude-sonnet-4-5", contextWindow: 200_000 };
+	let activeThinkingLevel = "high";
+	const ctx = {
+		cwd: "/Users/openmonday/projects/agent/pi-extensions",
+		get model() {
+			return activeModel;
+		},
+		get thinkingLevel() {
+			return activeThinkingLevel;
+		},
+		getContextUsage() {
+			return { tokens: 0, contextWindow: activeModel.contextWindow, percent: 0 };
+		},
+		sessionManager: {
+			getBranch: () => [],
+			getLeafId: () => null,
+		},
+	};
+	const tui = { requestRender() {} };
+	const footerData = {
+		getGitBranch: () => "main",
+		getExtensionStatuses: () => new Map<string, string>(),
+		onBranchChange: () => () => {},
+	};
+
+	const footer = createFooterComponent(ctx as never, tui as never, theme as never, footerData as never);
+	try {
+		const initial = footer.render(100);
+		assert.match(plain(initial[0]!), /claude-sonnet-4-5 · high$/);
+		assert.match(plain(initial[1]!), /0% of 200k/);
+
+		// Unchanged state hits the cache.
+		assert.equal(footer.render(100), initial);
+
+		// Switching model on startup (no messages sent, no footer.invalidate()) must immediately update.
+		activeModel = { id: "claude-opus-4-6", contextWindow: 1_000_000 };
+		const afterModelSwitch = footer.render(100);
+		assert.match(plain(afterModelSwitch[0]!), /claude-opus-4-6 · high$/);
+		assert.match(plain(afterModelSwitch[1]!), /0% of 1\.0M/);
+
+		// Switching thinking level on startup must also immediately update.
+		activeThinkingLevel = "medium";
+		const afterThinkingSwitch = footer.render(100);
+		assert.match(plain(afterThinkingSwitch[0]!), /claude-opus-4-6 · medium$/);
+
+		// Explicit invalidation forces a fresh render even with identical inputs.
+		footer.invalidate();
+		const afterInvalidate = footer.render(100);
+		assert.notEqual(afterInvalidate, afterThinkingSwitch);
+	} finally {
+		footer.dispose();
+	}
 });
 
 test("summarizeUsage and /context helpers work off the public usage fields", () => {
