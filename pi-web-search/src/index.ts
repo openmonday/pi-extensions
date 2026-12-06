@@ -481,13 +481,13 @@ export default function (pi: ExtensionAPI) {
 			const input = args as { query?: unknown; queries?: unknown };
 			const queryList = resolveSearchQueries(input);
 			if (queryList.length === 0) {
-				return new Text(theme.fg("toolTitle", theme.bold("search ")) + theme.fg("error", "(no query)"), 0, 0);
+				return new Text(theme.bold("Web Search ") + theme.fg("error", "(no query)"), 0, 0);
 			}
 			if (queryList.length === 1) {
 				const q = queryList[0];
-				return new Text(theme.fg("toolTitle", theme.bold("search ")) + theme.fg("accent", `"${q}"`), 0, 0);
+				return new Text(theme.bold("Web Search ") + theme.fg("accent", `"${q}"`), 0, 0);
 			}
-			const lines = [theme.fg("toolTitle", theme.bold("search ")) + theme.fg("accent", `${queryList.length} queries`)];
+			const lines = [theme.bold("Web Search ") + theme.fg("accent", `${queryList.length} queries`)];
 			for (const q of queryList.slice(0, 5)) {
 				lines.push(theme.fg("muted", `  "${q}"`));
 			}
@@ -704,18 +704,18 @@ export default function (pi: ExtensionAPI) {
 			try {
 				normalized = normalizeFetchContentParams(args);
 			} catch {
-				return new Text(theme.fg("toolTitle", theme.bold("fetch ")) + theme.fg("error", "(invalid parameters)"), 0, 0);
+				return new Text(theme.bold("Fetch ") + theme.fg("error", "(invalid parameters)"), 0, 0);
 			}
 			const { urlList, options } = normalized;
 			const { prompt, timestamp, frames, model, mode, answerModel, auth } = options;
 			if (urlList.length === 0) {
-				return new Text(theme.fg("toolTitle", theme.bold("fetch ")) + theme.fg("error", "(no URL)"), 0, 0);
+				return new Text(theme.bold("Fetch ") + theme.fg("error", "(no URL)"), 0, 0);
 			}
 			const lines: string[] = [];
 			if (urlList.length === 1) {
-				lines.push(theme.fg("toolTitle", theme.bold("fetch ")) + theme.fg("accent", urlList[0]));
+				lines.push(theme.bold("Fetch ") + theme.fg("accent", urlList[0]));
 			} else {
-				lines.push(theme.fg("toolTitle", theme.bold("fetch ")) + theme.fg("accent", `${urlList.length} URLs`));
+				lines.push(theme.bold("Fetch ") + theme.fg("accent", `${urlList.length} URLs`));
 				for (const u of urlList.slice(0, 5)) {
 					lines.push(theme.fg("muted", "  " + u));
 				}
@@ -884,7 +884,7 @@ export default function (pi: ExtensionAPI) {
 				const queries = Array.isArray(findText) ? findText : [findText];
 				target += `${target ? " · " : ""}find ${queries.length}`;
 			}
-			return new Text(theme.fg("toolTitle", theme.bold("get_content ")) + theme.fg("accent", target || responseId.slice(0, 8)), 0, 0);
+			return new Text(theme.bold("Search Content ") + theme.fg("accent", target || responseId.slice(0, 8)), 0, 0);
 		},
 
 		renderResult(result, { expanded }, theme) {
