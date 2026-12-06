@@ -72,6 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let init = format!("window.__TOAST__ = {payload};");
     let _view = WebViewBuilder::new()
         .with_transparent(true)
+        .with_accept_first_mouse(true)
         .with_initialization_script(&init)
         .with_html(include_str!("../toast.html"))
         .with_ipc_handler(move |req| {
@@ -110,6 +111,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             Event::UserEvent(Msg::Click) => {
+                window.set_visible(false);
                 let mut out = std::io::stdout().lock();
                 let _ = writeln!(out, "click");
                 let _ = out.flush();

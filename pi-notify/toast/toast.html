@@ -16,6 +16,7 @@
     background: var(--bg); color: var(--fg); border: 1px solid var(--line); box-shadow: var(--shadow);
     font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
     display: grid; grid-template-columns: 22px 1fr; column-gap: 10px;
+    cursor: pointer;
     opacity: 0; transform: translateX(24px);
     transition: opacity .28s ease, transform .32s cubic-bezier(.2,.9,.3,1.1);
   }
@@ -52,16 +53,35 @@
   document.getElementById("body").textContent = t.body || "Done";
   const total = Math.max(1000, Number(t.timeout) || 6000);
   const bar = document.getElementById("bar");
-  let left = total, last = performance.now(), hover = false, closing = false;
-  const close = (type) => { if (closing) return; closing = true; card.className = "out"; setTimeout(() => post({ type }), 200); };
+  let left = total, last = performance.now(), hover = false, closing = false, clicked = false, closeTimer = 0;
+  const dismiss = () => {
+    if (closing) return;
+    closing = true;
+    card.className = "out";
+    closeTimer = setTimeout(() => post({ type: "close" }), 200);
+  };
+  // Fire immediately on press (even during fade-out) so jumping to the terminal feels instant.
+  const activate = () => {
+    if (clicked) return;
+    clicked = true;
+    closing = true;
+    clearTimeout(closeTimer);
+    post({ type: "click" });
+  };
   card.addEventListener("mouseenter", () => hover = true);
   card.addEventListener("mouseleave", () => hover = false);
-  card.addEventListener("click", () => close("click"));
+  card.addEventListener("mousedown", (e) => {
+    if (e.button === 0) activate();
+    else if (e.button === 2) dismiss();
+  });
+  card.addEventListener("click", () => activate());
+  card.addEventListener("contextmenu", (e) => e.preventDefault());
   function tick(now) {
+    if (closing) return;
     if (!hover) left -= now - last;
     last = now;
     bar.style.transform = `scaleX(${Math.max(0, left / total)})`;
-    if (left <= 0) close("close"); else setTimeout(() => tick(performance.now()), 50);
+    if (left <= 0) dismiss(); else setTimeout(() => tick(performance.now()), 50);
   }
   // Hidden webviews may not fire requestAnimationFrame, so measure and animate with timers.
   window.addEventListener("load", () => {

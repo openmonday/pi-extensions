@@ -50,18 +50,31 @@ export function prepareToast(directory: string): Promise<string> {
   return preparation;
 }
 
+/** Run `onClick` once as soon as the toast helper prints `click`, without waiting for it to exit. */
+export function onToastClick(stdout: NodeJS.ReadableStream | null | undefined, onClick: () => void): void {
+  if (!stdout) return;
+  let out = "";
+  let fired = false;
+  stdout.on("data", (d) => {
+    if (fired) return;
+    out += String(d);
+    if (out.includes("click")) {
+      fired = true;
+      onClick();
+    }
+  });
+}
+
 /** Show the toast if the helper is ready; returns false so the caller can fall back. Replaces any visible toast. */
 export function showToast(payload: { title: string; meta: string; body: string; timeout?: number }, activateBundle?: string): boolean {
   if (!ready) return false;
   current?.kill();
-  const child = spawn(ready, [JSON.stringify(payload)], { stdio: ["ignore", "pipe", "ignore"] });
+  const child = spawn(ready, [JSON.stringify(payload)], { stdio: ["ignore", activateBundle ? "pipe" : "ignore", "ignore"] });
   current = child;
-  let out = "";
-  child.stdout?.on("data", (d) => { out += String(d); });
+  if (activateBundle) onToastClick(child.stdout, () => execFile("open", ["-b", activateBundle], () => {}));
   child.on("error", () => { ready = undefined; });
   child.on("exit", () => {
     if (current === child) current = undefined;
-    if (out.includes("click") && activateBundle) execFile("open", ["-b", activateBundle], () => {});
   });
   child.unref();
   return true;
