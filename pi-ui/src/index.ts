@@ -33,11 +33,18 @@ function headerMeta(ctx: ExtensionContext): HeaderMeta {
 }
 
 export default function piUi(pi: ExtensionAPI, overrides?: Partial<Options>): void {
-	loadOptions(pi.getSettings?.());
-	if (overrides) setOptions(overrides);
+	setOptions(overrides);
 
 	// Everything visual is installed per session: Pi resets extension UI between sessions.
 	pi.on("session_start", async (_event, ctx) => {
+		let settings: unknown;
+		try {
+			settings = pi.getSettings?.();
+		} catch {
+			settings = undefined;
+		}
+		loadOptions(settings, overrides);
+
 		if (!ctx.hasUI) return;
 
 		if (config.header) {
@@ -60,7 +67,10 @@ export default function piUi(pi: ExtensionAPI, overrides?: Partial<Options>): vo
 		}, 0);
 	});
 
-	if (config.toolCards) pi.registerToolRenderer(createToolRenderers());
+	if (config.toolCards) {
+		const toolRenderers = createToolRenderers();
+		pi.registerToolRenderer((toolName, next) => (config.toolCards ? toolRenderers(toolName, next) : next()));
+	}
 	if (config.contextCommand) contextCommand(pi);
 }
 

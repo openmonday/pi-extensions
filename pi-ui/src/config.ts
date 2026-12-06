@@ -63,12 +63,22 @@ export function setOptions(overrides: Partial<Record<keyof Options, unknown>> | 
 	return { ...next };
 }
 
-/** Read the `pi-ui` section of Pi settings; never throws. */
-export function loadOptions(settings: unknown): Options {
+/** Read the `pi-ui` section of Pi settings, optionally applying explicit overrides on top; never throws. */
+export function loadOptions(
+	settings: unknown,
+	overrides?: Partial<Record<keyof Options, unknown>>,
+): Options {
 	try {
 		const section = (settings as { "pi-ui"?: unknown } | undefined)?.["pi-ui"];
-		return setOptions(section && typeof section === "object" ? (section as Record<string, unknown>) : {});
+		const merged: Partial<Record<keyof Options, unknown>> =
+			section && typeof section === "object" ? { ...(section as Record<string, unknown>) } : {};
+		if (overrides) {
+			for (const [key, value] of Object.entries(overrides)) {
+				if (value !== undefined) merged[key as keyof Options] = value;
+			}
+		}
+		return setOptions(merged);
 	} catch {
-		return setOptions(undefined);
+		return setOptions(overrides);
 	}
 }

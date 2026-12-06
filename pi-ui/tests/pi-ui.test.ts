@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CustomEditor, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { CustomEditor, discoverAndLoadExtensions, type ExtensionAPI, type ToolRendererResolver } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import piUi, {
 	DEFAULT_OPTIONS,
@@ -9,6 +9,7 @@ import piUi, {
 	MASCOT_ROW_COUNT,
 	MASCOT_WIDTH,
 	collectContextParts,
+	config,
 	contextHealth,
 	createEditorFactory,
 	decorateEditor,
@@ -129,6 +130,97 @@ test("switches disable features and unknown keys are ignored", () => {
 
 	setOptions(undefined);
 	assert.deepEqual({ ...DEFAULT_OPTIONS }, { ...DEFAULT_OPTIONS });
+});
+
+test("defers pi.getSettings() until session_start and merges overrides on top", async () => {
+	let initialized = false;
+	let headerCalls = 0;
+	let footerCalls = 0;
+	const notifications: string[] = [];
+	const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
+	const events = new Map<string, Array<(event: unknown, ctx: unknown) => Promise<void>>>();
+	const toolRenderers: ToolRendererResolver[] = [];
+
+	const pi = {
+		registerCommand(name: string, definition: { handler: (args: string, ctx: unknown) => Promise<void> }) {
+			commands.set(name, definition);
+		},
+		on(name: string, handler: (event: unknown, ctx: unknown) => Promise<void>) {
+			events.set(name, [...(events.get(name) ?? []), handler]);
+		},
+		registerToolRenderer(resolver: ToolRendererResolver) {
+			toolRenderers.push(resolver);
+		},
+		getSettings() {
+			if (!initialized) {
+				throw new Error("Extension runtime not initialized. Action methods cannot be called during extension loading.");
+			}
+			return {
+				"pi-ui": {
+					header: false,
+					toolCards: false,
+					contextCommand: false,
+				},
+			};
+		},
+		getAllTools() {
+			return [];
+		},
+	} as unknown as ExtensionAPI;
+
+	piUi(pi, { footer: false });
+
+	initialized = true;
+	const sessionStart = events.get("session_start")?.[0];
+	assert.ok(sessionStart);
+
+	const fakeCtx = {
+		hasUI: true,
+		cwd: "/tmp/project",
+		ui: {
+			theme: themeSpy(),
+			setHeader() {
+				headerCalls += 1;
+			},
+			setFooter() {
+				footerCalls += 1;
+			},
+			setWorkingIndicator() {},
+			setWorkingMessage() {},
+			getEditorComponent() {
+				return undefined;
+			},
+			setEditorComponent() {},
+			notify(message: string) {
+				notifications.push(message);
+			},
+		},
+	};
+
+	await sessionStart({}, fakeCtx);
+	assert.equal(config.header, false);
+	assert.equal(config.footer, false);
+	assert.equal(config.toolCards, false);
+	assert.equal(config.contextCommand, false);
+	assert.equal(headerCalls, 0);
+	assert.equal(footerCalls, 0);
+
+	const passthrough = { renderShell: "default" as const };
+	assert.equal(toolRenderers[0]?.("edit", () => passthrough), passthrough);
+
+	await commands.get("context")?.handler("", fakeCtx);
+	assert.deepEqual(notifications, ["/context is disabled by pi-ui settings."]);
+
+	setOptions(undefined);
+});
+
+test("loads cleanly through Pi's extension loader without calling action methods", async () => {
+	const result = await discoverAndLoadExtensions([new URL("../src/index.ts", import.meta.url).pathname], process.cwd());
+	assert.deepEqual(result.errors, []);
+	assert.equal(result.extensions.length, 1);
+	assert.deepEqual([...result.extensions[0]!.commands.keys()], ["context"]);
+	assert.equal(result.extensions[0]!.toolRenderers?.length, 1);
+	assert.deepEqual([...result.extensions[0]!.handlers.keys()], ["session_start"]);
 });
 
 test("every moon design keeps a constant row count and width", () => {

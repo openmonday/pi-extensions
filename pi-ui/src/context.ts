@@ -16,6 +16,7 @@ import {
 	type ToolInfo,
 } from "@earendil-works/pi-coding-agent";
 import type { Theme } from "@earendil-works/pi-coding-agent";
+import { config } from "./config.ts";
 
 export type UsageTotals = { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number };
 
@@ -221,6 +222,10 @@ export default function contextCommand(pi: ExtensionAPI): void {
 	pi.registerCommand("context", {
 		description: "Show what the context window is made of",
 		handler: async (_args, ctx) => {
+			if (!config.contextCommand) {
+				ctx.ui.notify("/context is disabled by pi-ui settings.", "info");
+				return;
+			}
 			const usage = ctx.getContextUsage();
 			const contextWindow = usage?.contextWindow ?? ctx.model?.contextWindow ?? 0;
 			const parts = collectContextParts(ctx, pi.getAllTools());
