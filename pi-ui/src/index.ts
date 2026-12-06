@@ -1,44 +1,108 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { config } from "./config/config.ts";
-import agentSummary from "./feature/agent-summary/index.ts";
-import { installCompactThinking } from "./feature/thinking/compact.ts";
-import context from "./feature/context.ts";
-import { registerAgentTitles } from "./feature/agent-titles.ts";
-import { installFlushDockedBash } from "./feature/shell/flush-docked-bash.ts";
-import { applyPromptEditor } from "./feature/shell/prompt-editor.ts";
-import piStartupHeader, { installEarlyStartupHeader } from "./feature/shell/startup-header.ts";
-import workingMessage from "./feature/shell/working-message.ts";
-import workingRow from "./feature/shell/working-row.ts";
-import claudeCodeStyle, { getCompactThinkingConfig } from "./renderer/index.ts";
+/**
+ * pi-ui — Claude Code feel for Pi, built only on the public extension API.
+ *
+ * What it installs:
+ *   1. startup header with an animated Braille moon, one design
+ *      picked at random per session                           ctx.ui.setHeader
+ *   2. `❯ ` prompt prefix with two column hanging indent      ctx.ui.setEditorComponent
+ *   3. Claude Code working indicator and message              ctx.ui.setWorkingIndicator / setWorkingMessage
+ *   4. two line footer (path · branch · model / tokens · context · cost)  ctx.ui.setFooter
+ *   5. tool cards for edit / write / bash / read              pi.registerToolRenderer
+ *   6. `/context`                                             pi.registerCommand + ctx.getContextUsage
+ *
+ * No prototype patching, no private fields, no mouse or scroll reimplementation.
+ */
 
-export default function (pi: ExtensionAPI): void {
-	// shell chrome
-	installFlushDockedBash();
-	installEarlyStartupHeader();
-	piStartupHeader(pi);
-	if (config.enableWorkingMessage) {
-		workingMessage(pi);
-		// 0.85+ embeds the spinner in the editor border; disable embedding to restore a standalone working row.
-		workingRow(pi);
-	}
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { homedir } from "node:os";
+import { config, loadOptions, setOptions, type Options } from "./config.ts";
+import contextCommand from "./context.ts";
+import { installWorkingIndicator, installPromptEditor } from "./editor.ts";
+import { createFooterComponent } from "./footer.ts";
+import { createHeaderComponent, type HeaderMeta } from "./header.ts";
+import { createToolRenderers } from "./tools.ts";
 
-	// Prompt ❯ prefix: wrap any existing editor (pi-trans, etc.). Deferred one tick so editors that
-	// other extensions install synchronously in their own session_start land first, whatever the
-	// load order; pi-trans only installs into an empty slot and would otherwise be locked out.
-	let session = 0;
-	pi.on("session_start", (_event, ctx) => {
-		const token = ++session;
+function headerMeta(ctx: ExtensionContext): HeaderMeta {
+	const cwd = ctx.cwd ?? process.cwd();
+	const home = homedir();
+	return {
+		model: ctx.model ? [ctx.model.provider, ctx.model.id].filter(Boolean).join("/") : undefined,
+		cwd: cwd === home ? "~" : cwd.startsWith(`${home}/`) ? `~${cwd.slice(home.length)}` : cwd,
+		thinkingLevel: (ctx as { thinkingLevel?: string }).thinkingLevel,
+	};
+}
+
+export default function piUi(pi: ExtensionAPI, overrides?: Partial<Options>): void {
+	loadOptions(pi.getSettings?.());
+	if (overrides) setOptions(overrides);
+
+	// Everything visual is installed per session: Pi resets extension UI between sessions.
+	pi.on("session_start", async (_event, ctx) => {
+		if (!ctx.hasUI) return;
+
+		if (config.header) {
+			const meta = headerMeta(ctx);
+			ctx.ui.setHeader((tui, theme) =>
+				createHeaderComponent(tui, theme, meta, { animate: config.animations }),
+			);
+		}
+
+		if (config.footer) {
+			ctx.ui.setFooter((tui, theme, footerData) => createFooterComponent(ctx, tui, theme, footerData));
+		}
+
+		installWorkingIndicator(ctx, config.animations);
+
+		// Deferred one tick so editors other extensions install in their own session_start land first;
+		// the wrapper then sits outside them and the `❯ ` prefix survives.
 		setTimeout(() => {
-			if (token === session) applyPromptEditor(ctx);
+			if (ctx.hasUI) installPromptEditor(ctx, config.editorPrefix);
 		}, 0);
 	});
 
-	// render stack: pass thinking controller directly to style as a query source
-	claudeCodeStyle(pi, undefined, installCompactThinking(pi, getCompactThinkingConfig()));
-
-	// features
-	if (config.enableContextCommand) context(pi);
-	// agent_id -> title map (avoid showing raw UUIDs on subagent tool cards).
-	registerAgentTitles(pi);
-	if (config.enableAgentSummary) agentSummary(pi);
+	if (config.toolCards) pi.registerToolRenderer(createToolRenderers());
+	if (config.contextCommand) contextCommand(pi);
 }
+
+// Exported for tests and for anyone building their own wiring around the pieces.
+export { collectContextParts, contextHealth, formatContextReport, resolveUsedTokens, summarizeUsage } from "./context.ts";
+export { createToolRenderers } from "./tools.ts";
+export { formatSummary, parseDiff, renderDiff, rowsForContent, summarizeDiff } from "./diff.ts";
+export {
+	compactClipboardPaths,
+	createEditorFactory,
+	decorateEditor,
+	indentContinuationLine,
+	prefixPromptLine,
+} from "./editor.ts";
+export { HEADER_TEXT_COLUMN, createHeaderComponent, renderHeaderLines } from "./header.ts";
+export {
+	cacheHitRate,
+	contextColor,
+	contextGauge,
+	contextRatio,
+	createFooterComponent,
+	formatTokens,
+	renderFooter,
+	renderIdentityRow,
+	renderStatsRow,
+	shortenPath,
+	tailPath,
+} from "./footer.ts";
+export {
+	MASCOT_DESIGN_COUNT,
+	MASCOT_FRAME_COUNT,
+	MASCOT_ROW_COUNT,
+	MASCOT_WIDTH,
+	mascotDesignName,
+	mascotFrame,
+	mascotFrameCount,
+	mascotLines,
+	moonRamp,
+	randomDesign,
+} from "./mascot.ts";
+export { MOON_CELLS_X, MOON_CELLS_Y, MOON_DESIGN_COUNT, MOON_MAX_FRAMES, renderMoon } from "./moon.ts";
+export type { MoonDesign, MoonRamp, Rgb } from "./moon.ts";
+export type { MascotPaint } from "./mascot.ts";
+export { DEFAULT_OPTIONS, config, loadOptions, setOptions } from "./config.ts";
+export type { Options } from "./config.ts";

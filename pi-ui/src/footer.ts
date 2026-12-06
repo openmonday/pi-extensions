@@ -1,0 +1,282 @@
+/**
+ * Two line footer: where you are, what it costs.
+ *
+ *   ~/projects/agent/pi-extensions  main              claude-opus-5-5 · medium
+ *   ↑187 ↓153k   ▰▰▱▱▱▱▱▱ 29% of 1.0M   $4.00   cache 98%
+ *
+ * Design rules (why it is quieter than one row of telemetry):
+ * - Group by question, not by data source: identity on line 1, running cost on line 2.
+ * - Only the things that change a decision get color: context pressure and cost thresholds.
+ * - One format per number: token counts always carry an arrow for direction, cache always reads
+ *   as a hit rate, context always reads as `used% of window`.
+ * - Anything at zero is omitted entirely rather than printed as `0.0%` / `W0`.
+ */
+
+import type { ExtensionContext, ReadonlyFooterDataProvider, Theme } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+
+export type FooterStats = {
+	/** Tokens sent to the model this session. */
+	input: number;
+	/** Tokens generated. */
+	output: number;
+	/** Prompt tokens served from cache. */
+	cacheRead: number;
+	/** Prompt tokens written to cache. */
+	cacheWrite: number;
+	/** Session cost in USD. */
+	cost: number;
+	/** Context tokens used and the active window. */
+	contextUsed: number;
+	contextWindow: number;
+};
+
+export type FooterInfo = {
+	cwd: string;
+	branch: string | null;
+	model: string;
+	thinkingLevel?: string;
+	/** Texts set through ctx.ui.setStatus(), in insertion order. */
+	statuses: string[];
+};
+
+/** Compact token count: 187, 1.5k, 153k, 1.2M — never more than four significant characters. */
+export function formatTokens(value: number): string {
+	if (!Number.isFinite(value) || value <= 0) return "0";
+	if (value < 1000) return String(Math.round(value));
+	if (value < 1_000_000) {
+		const k = value / 1000;
+		return `${k < 10 ? k.toFixed(1) : Math.round(k)}k`;
+	}
+	return `${(value / 1_000_000).toFixed(1)}M`;
+}
+
+/** `~/projects/x` under $HOME, otherwise the absolute path. */
+export function shortenPath(cwd: string, home = process.env.HOME ?? ""): string {
+	if (!cwd) return "";
+	if (home && (cwd === home || cwd.startsWith(`${home}/`))) return `~${cwd.slice(home.length)}`;
+	return cwd;
+}
+
+/** Fill ratio of the context bar, 0–1. */
+export function contextRatio(used: number, window: number): number {
+	if (!Number.isFinite(used) || !Number.isFinite(window) || window <= 0) return 0;
+	return Math.min(1, Math.max(0, used / window));
+}
+
+/** Color for the context gauge: calm until it starts to matter. */
+export function contextColor(ratio: number): "dim" | "accent" | "warning" | "error" {
+	if (ratio >= 0.95) return "error";
+	if (ratio >= 0.8) return "warning";
+	if (ratio >= 0.5) return "accent";
+	return "dim";
+}
+
+const BAR_CELLS = 8;
+
+/** Eight cell gauge plus a percentage; the window size is appended once, not per cell. */
+export function contextGauge(used: number, window: number, theme: Theme): string {
+	const ratio = contextRatio(used, window);
+	if (window <= 0) return theme.fg("dim", "context ?");
+	const filled = Math.round(ratio * BAR_CELLS);
+	const color = contextColor(ratio);
+	const bar = theme.fg(color, "▰".repeat(filled)) + theme.fg("dim", "▱".repeat(BAR_CELLS - filled));
+	const percent = `${Math.round(ratio * 100)}%`;
+	const windowLabel = window >= 1000 ? ` of ${formatTokens(window)}` : "";
+	return `${bar} ${theme.fg(color, percent)}${theme.fg("dim", windowLabel)}`;
+}
+
+/** Cache hit rate over all prompt tokens; omitted when caching never kicked in. */
+export function cacheHitRate(stats: FooterStats): number | null {
+	const read = Math.max(0, stats.cacheRead);
+	const write = Math.max(0, stats.cacheWrite);
+	const prompt = Math.max(0, stats.input) + read + write;
+	if (prompt <= 0 || (read <= 0 && write <= 0)) return null;
+	return Math.round((read / prompt) * 100);
+}
+
+/** Cost color: neutral until it crosses a threshold a user would want to notice. */
+function costColor(cost: number): "dim" | "muted" | "warning" {
+	if (cost >= 10) return "warning";
+	if (cost >= 1) return "muted";
+	return "dim";
+}
+
+function joinGroups(groups: readonly string[], separator: string, theme: Theme): string {
+	return groups.filter(Boolean).join(theme.fg("dim", separator));
+}
+
+/** Keep the tail of a long path (`…/agent/pi-extensions`) so the project name survives. */
+export function tailPath(path: string, max: number): string {
+	if (visibleWidth(path) <= max) return path;
+	if (max <= 1) return "…";
+	let out = "";
+	for (let index = path.length - 1; index >= 0; index--) {
+		const next = path[index]! + out;
+		if (visibleWidth(`…${next}`) > max) break;
+		out = next;
+	}
+	// Start the tail at a directory boundary rather than mid-segment.
+	const boundary = out.indexOf("/");
+	const tail = boundary > 0 ? out.slice(boundary) : out;
+	return visibleWidth(`…${tail}`) <= max ? `…${tail}` : `…${out}`;
+}
+
+/**
+ * Identity row: path, branch, then the model and thinking level on the right.
+ * When the row is too narrow for both, the model drops first, then the branch, then the path
+ * shrinks from the left — nothing is cut mid-word.
+ */
+export function renderIdentityRow(info: FooterInfo, width: number, theme: Theme): string {
+	const model = theme.fg("muted", info.model || "no model");
+	const thinking = info.thinkingLevel ? theme.fg("dim", ` · ${info.thinkingLevel}`) : "";
+	const right = model + thinking;
+
+	let branch = info.branch ? theme.fg("accent", info.branch) : "";
+	let left = joinGroups([theme.fg("muted", shortenPath(info.cwd)), branch], "  ", theme);
+	if (visibleWidth(left) + visibleWidth(right) + 2 <= width) {
+		const pad = width - visibleWidth(left) - visibleWidth(right);
+		return left + " ".repeat(pad) + right;
+	}
+	branch = "";
+	left = theme.fg("muted", shortenPath(info.cwd));
+	if (visibleWidth(left) + visibleWidth(right) + 2 <= width) {
+		const pad = width - visibleWidth(left) - visibleWidth(right);
+		return left + " ".repeat(pad) + right;
+	}
+	return theme.fg("muted", tailPath(shortenPath(info.cwd), width));
+}
+
+/**
+ * Stats row: tokens, context gauge, cost, cache hit rate, extension statuses.
+ * Groups drop from least to most important when the terminal is narrow, so the gauge and token
+ * counts always survive.
+ */
+export function renderStatsRow(info: FooterInfo, stats: FooterStats, width: number, theme: Theme): string {
+	const tokens: string[] = [];
+	if (stats.input > 0) tokens.push(`${theme.fg("dim", "↑")}${theme.fg("muted", formatTokens(stats.input))}`);
+	if (stats.output > 0) tokens.push(`${theme.fg("dim", "↓")}${theme.fg("muted", formatTokens(stats.output))}`);
+	const tokenGroup = tokens.join(" ");
+	const gauge = contextGauge(stats.contextUsed, stats.contextWindow, theme);
+	const cost = stats.cost > 0 ? theme.fg(costColor(stats.cost), `$${stats.cost.toFixed(2)}`) : "";
+	const hit = cacheHitRate(stats);
+	const cache = hit === null ? "" : `${theme.fg("dim", "cache")} ${theme.fg("muted", `${hit}%`)}`;
+
+	const base = [tokenGroup, gauge];
+	const optional = [cost, cache, ...info.statuses];
+	// Add optional groups only while they fit.
+	const fitting: string[] = [];
+	for (const group of optional) {
+		const next = [...base, ...fitting, group];
+		if (visibleWidth(joinGroups(next, "   ", theme)) <= width) fitting.push(group);
+	}
+	return joinGroups([...base, ...fitting], "   ", theme);
+}
+
+/** Both rows, ready for the footer component. */
+export function renderFooter(info: FooterInfo, stats: FooterStats, width: number, theme: Theme): string[] {
+	return [renderIdentityRow(info, width, theme), renderStatsRow(info, stats, width, theme)];
+}
+
+// ---- Installation -------------------------------------------------------
+
+
+import type { TUI } from "@earendil-works/pi-tui";
+import { summarizeUsage } from "./context.ts";
+
+/** Cache keyed by what actually changes the numbers. */
+function createStatsReader(ctx: ExtensionContext): () => FooterStats {
+	let cachedKey = "";
+	let cached: FooterStats | undefined;
+	return () => {
+		const usage = ctx.getContextUsage();
+		const contextWindow = usage?.contextWindow ?? ctx.model?.contextWindow ?? 0;
+		let entryCount = 0;
+		try {
+			entryCount = ctx.sessionManager.getBranch().length;
+		} catch {
+			entryCount = 0;
+		}
+		const key = `${entryCount}:${contextWindow}:${usage?.tokens ?? "?"}`;
+		if (cached && cachedKey === key) return cached;
+		let totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+		try {
+			totals = summarizeUsage(ctx.sessionManager.getBranch());
+		} catch {
+			// Unreadable session (restoring): keep zeros rather than failing the footer.
+		}
+		cached = {
+			input: totals.input,
+			output: totals.output,
+			cacheRead: totals.cacheRead,
+			cacheWrite: totals.cacheWrite,
+			cost: totals.cost,
+			contextUsed: usage?.tokens ?? totals.input + totals.output,
+			contextWindow,
+		};
+		cachedKey = key;
+		return cached;
+	};
+}
+
+type FooterComponent = {
+	render(width: number): string[];
+	invalidate(): void;
+	dispose(): void;
+};
+
+export function createFooterComponent(
+	ctx: ExtensionContext,
+	tui: TUI,
+	theme: Theme,
+	footerData: ReadonlyFooterDataProvider,
+): FooterComponent {
+	const readStats = createStatsReader(ctx);
+	let cached: string[] = [];
+	let cachedWidth = -1;
+	let cachedKey = "";
+
+	const unsubscribe = footerData.onBranchChange?.(() => {
+		cachedWidth = -1;
+		tui.requestRender();
+	});
+
+	const info = (): FooterInfo => ({
+		cwd: ctx.cwd ?? process.cwd(),
+		branch: footerData.getGitBranch?.() ?? null,
+		model: ctx.model?.id ?? "",
+		thinkingLevel: (ctx as { thinkingLevel?: string }).thinkingLevel,
+		statuses: [...(footerData.getExtensionStatuses?.() ?? new Map()).values()].filter(Boolean),
+	});
+
+	return {
+		render(width: number): string[] {
+			const stats = readStats();
+			const describe = info();
+			const key = `${width}:${stats.input}:${stats.output}:${stats.cost}:${stats.contextUsed}:${describe.branch}:${describe.statuses.join("|")}`;
+			if (cachedWidth === width && cachedKey === key) return cached;
+			cached = renderFooter(describe, stats, width, theme);
+			cachedWidth = width;
+			cachedKey = key;
+			return cached;
+		},
+		invalidate() {
+			cachedWidth = -1;
+		},
+		dispose() {
+			unsubscribe?.();
+		},
+	};
+}
+
+/** One line summary for non-TUI modes (`-p`, JSON) where a live footer makes no sense. */
+export function footerSummary(ctx: ExtensionContext): string {
+	const stats = createStatsReader(ctx)();
+	const usage = stats.contextWindow > 0 ? `${Math.round((stats.contextUsed / stats.contextWindow) * 100)}% of ${stats.contextWindow}` : "context ?";
+	return [
+		shortenPath(ctx.cwd ?? process.cwd()),
+		`↑${stats.input} ↓${stats.output}`,
+		usage,
+		stats.cost > 0 ? `$${stats.cost.toFixed(2)}` : "",
+	].filter(Boolean).join("  ");
+}

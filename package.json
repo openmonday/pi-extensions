@@ -28,10 +28,6 @@
       "./pi-commands/src/index.ts",
       "./pi-relay/src/index.ts",
       "./pi-ui/src/index.ts"
-    ],
-    "themes": [
-      "./pi-ui/themes/cc-dark.json",
-      "./pi-ui/themes/cc-light.json"
     ]
   }
 }

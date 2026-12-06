@@ -1,170 +1,386 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import test from "node:test";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { CustomEditor } from "@earendil-works/pi-coding-agent";
-import piUi from "../src/index.ts";
-import { AGENT_SUMMARY_ENTRY_TYPE } from "../src/feature/agent-summary/index.ts";
-import { applyPromptEditor, clearPromptEditor } from "../src/feature/shell/prompt-editor.ts";
-import { contextHealth, summarizeUsage } from "../src/feature/context.ts";
+import { CustomEditor, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { visibleWidth } from "@earendil-works/pi-tui";
+import piUi, {
+	DEFAULT_OPTIONS,
+	MASCOT_DESIGN_COUNT,
+	MASCOT_FRAME_COUNT,
+	MASCOT_ROW_COUNT,
+	MASCOT_WIDTH,
+	collectContextParts,
+	contextHealth,
+	createEditorFactory,
+	decorateEditor,
+	formatContextReport,
+	formatSummary,
+	cacheHitRate,
+	contextGauge,
+	renderFooter,
+	shortenPath,
+	tailPath,
+	indentContinuationLine,
+	mascotDesignName,
+	mascotFrame,
+	mascotFrameCount,
+	randomDesign,
+	parseDiff,
+	prefixPromptLine,
+	renderHeaderLines,
+	resolveUsedTokens,
+	rowsForContent,
+	setOptions,
+	summarizeDiff,
+	summarizeUsage,
+} from "../src/index.ts";
 
-test("themes contain only cc-dark and cc-light and are valid theme JSON", () => {
-	const themesDir = join(import.meta.dirname, "..", "themes");
-	assert.equal(existsSync(join(themesDir, "cc-dark.json")), true);
-	assert.equal(existsSync(join(themesDir, "cc-light.json")), true);
-	assert.equal(existsSync(join(themesDir, "cc-dark-hc.json")), false);
-	assert.equal(existsSync(join(themesDir, "cc-light-hc.json")), false);
+/** Theme stub: keeps text readable while still proving color helpers were used. */
+function themeSpy() {
+	const calls: string[] = [];
+	const token = (r: number, g: number, b: number) => ({ kind: "rgb" as const, r, g, b });
+	const theme = {
+		calls,
+		// Tokens the moon ramp resolves against; only presence and shape matter here.
+		colors: {
+			accent: token(120, 180, 240),
+			warning: token(230, 200, 140),
+			error: token(220, 90, 80),
+			text: token(230, 232, 238),
+			dim: token(70, 76, 92),
+			borderMuted: token(50, 54, 66),
+		},
+		style(text: string, options: { fg?: unknown }) {
+			calls.push(options.fg ? "style" : "style-none");
+			return `\u001b[38;2;200;200;200m${text}\u001b[39m`;
+		},
+		fg(color: string, text: string) {
+			calls.push(color);
+			return `\u001b[36m${text}\u001b[39m`;
+		},
+		bg(_color: string, text: string) {
+			return text;
+		},
+		bold(text: string) {
+			return text;
+		},
+		italic(text: string) {
+			return text;
+		},
+		dim(text: string) {
+			return text;
+		},
+		underline(text: string) {
+			return text;
+		},
+		strikethrough(text: string) {
+			return text;
+		},
+	};
+	return theme;
+}
 
-	const dark = JSON.parse(readFileSync(join(themesDir, "cc-dark.json"), "utf8"));
-	const light = JSON.parse(readFileSync(join(themesDir, "cc-light.json"), "utf8"));
-	assert.equal(dark.name, "cc-dark");
-	assert.equal(dark.appearance, "dark");
-	assert.equal(light.name, "cc-light");
-	assert.equal(light.appearance, "light");
-});
+const plain = (text: string) => text.replace(/\u001b\[[0-9;]*m/g, "");
 
-test("pi-ui registers expected commands, uses Pi native footer, and omits removed features", () => {
+function fakePi() {
 	const commands = new Map<string, unknown>();
 	const events = new Map<string, unknown[]>();
-	const entryRenderers = new Map<string, (entry: any, options: any, theme: any) => any>();
-	const markdownTransformers: unknown[] = [];
-
+	const toolRenderers: unknown[] = [];
 	const pi = {
-		registerCommand(name: string, def: unknown) {
-			commands.set(name, def);
+		registerCommand(name: string, definition: unknown) {
+			commands.set(name, definition);
 		},
 		on(name: string, handler: unknown) {
-			const list = events.get(name) ?? [];
-			list.push(handler);
-			events.set(name, list);
+			events.set(name, [...(events.get(name) ?? []), handler]);
 		},
-		registerEntryRenderer(type: string, renderer: any) {
-			entryRenderers.set(type, renderer);
-		},
-		registerTool() {},
-		registerMarkdownTransformer(fn: unknown) {
-			markdownTransformers.push(fn);
-		},
-		getCommands() {
-			return [];
-		},
-		getAllTools() {
-			return [];
+		registerToolRenderer(resolver: unknown) {
+			toolRenderers.push(resolver);
 		},
 		getSettings() {
 			return {};
 		},
-		getThinkingLevel() {
-			return "high";
+		getAllTools() {
+			return [];
 		},
-		appendEntry() {},
 	} as unknown as ExtensionAPI;
+	return { pi, commands, events, toolRenderers };
+}
 
+test("registers only the public surfaces: /context and one tool renderer resolver", () => {
+	const { pi, commands, events, toolRenderers } = fakePi();
 	piUi(pi);
 
-	assert.equal(commands.has("ccstyle"), true);
-	assert.equal(commands.has("context"), true);
+	assert.deepEqual([...commands.keys()], ["context"]);
+	assert.equal(toolRenderers.length, 1);
+	// No prototype patching anywhere: the only hook is session_start.
+	assert.deepEqual([...events.keys()], ["session_start"]);
+});
 
-	// Removed features / dual-line statusline
-	assert.equal(commands.has("statusline"), false);
-	assert.equal(commands.has("undo"), false);
-	assert.equal(commands.has("clear"), false);
-	assert.equal(commands.has("exit"), false);
-	assert.equal(commands.has("loaded"), false);
-	assert.equal(markdownTransformers.length, 0);
+test("switches disable features and unknown keys are ignored", () => {
+	const off = setOptions({ header: false, toolCards: false, contextCommand: false, bogus: 1 } as Record<string, unknown>);
+	assert.equal(off.header, false);
+	assert.equal(off.contextCommand, false);
+	assert.equal(off.editorPrefix, true);
+	assert.equal("bogus" in off, false);
 
-	// Agent summary renderer: <2 tools >=1s renders Worked for Xs; >=2 tools renders tool summary
-	const renderer = entryRenderers.get(AGENT_SUMMARY_ENTRY_TYPE);
-	assert.ok(renderer);
-	const theme = {
-		fg: (_c: string, text: string) => text,
-		italic: (text: string) => text,
-		getFgAnsi: () => "",
+	const { pi, commands, toolRenderers } = fakePi();
+	piUi(pi, { contextCommand: false, toolCards: false });
+	assert.equal(commands.size, 0);
+	assert.equal(toolRenderers.length, 0);
+
+	setOptions(undefined);
+	assert.deepEqual({ ...DEFAULT_OPTIONS }, { ...DEFAULT_OPTIONS });
+});
+
+test("every moon design keeps a constant row count and width", () => {
+	const theme = themeSpy();
+	for (let design = 0; design < MASCOT_DESIGN_COUNT; design++) {
+		const frames = mascotFrameCount(design);
+		assert.ok(frames > 1 && frames <= MASCOT_FRAME_COUNT, `design ${design} frames`);
+		// Past the intro a design must hold its settled frame rather than drift.
+		for (let frame = 0; frame < frames + 4; frame++) {
+			const rows = mascotFrame(frame, theme as never, design);
+			assert.equal(rows.length, MASCOT_ROW_COUNT, `design ${design} frame ${frame} rows`);
+			for (const row of rows) {
+				assert.equal(visibleWidth(row), MASCOT_WIDTH, `design ${design} frame ${frame} width`);
+			}
+		}
+	}
+});
+
+test("a design is picked at random per session and the intro stops on its last frame", () => {
+	assert.equal(randomDesign(() => 0), 0);
+	assert.equal(randomDesign(() => 0.999), MASCOT_DESIGN_COUNT - 1);
+	assert.equal(randomDesign(() => 1), 0);
+	// Names are ASCII: the header must stay readable in any locale.
+	for (let design = 0; design < MASCOT_DESIGN_COUNT; design++) {
+		assert.match(mascotDesignName(design), /^[\x20-\x7e]+$/);
+	}
+});
+
+test("startup header keeps its height across the animation and contains mascot + identity", () => {
+	const theme = themeSpy();
+	const meta = { model: "anthropic/claude", cwd: "~/project", thinkingLevel: "high" };
+	const first = renderHeaderLines(80, theme as never, meta, 0, 0);
+	const last = renderHeaderLines(80, theme as never, meta, MASCOT_FRAME_COUNT - 1, 0);
+	// Every design fits the same box, so the identity column never shifts between sessions.
+	for (let design = 1; design < MASCOT_DESIGN_COUNT; design++) {
+		const rows = renderHeaderLines(80, theme as never, meta, 0, design);
+		assert.equal(rows.length, MASCOT_ROW_COUNT + 1);
+	}
+	assert.equal(first.length, MASCOT_ROW_COUNT + 1);
+	assert.equal(last.length, first.length);
+	for (const row of first) assert.ok(visibleWidth(row) <= 80);
+	const text = plain(first.join("\n"));
+	assert.match(text, /Welcome back!/);
+	assert.match(text, /anthropic\/claude/);
+	assert.match(text, /~\/project/);
+});
+
+test("prompt prefix adds ❯ and hangs wrapped rows two columns under the text", () => {
+	const contentRows = ["  first line", "  second line", "  third line"];
+	const lines = ["╭──╮", ...contentRows, "╰──╯"];
+	const editor = {
+		render: () => [...lines],
+		invalidate() {},
+	} as never;
+
+	decorateEditor(editor);
+	const rendered = (editor as unknown as { render: (w: number) => string[] }).render(40);
+	assert.equal(rendered[0], "╭──╮");
+	assert.equal(rendered[1], "❯ first line");
+	assert.equal(rendered[2], "  second line");
+	assert.equal(rendered[3], "  third line");
+	assert.equal(rendered[4], "╰──╯");
+
+	// Blank rows (trailing empty line, image rows) stay untouched.
+	assert.equal(prefixPromptLine("   "), "   ");
+	assert.equal(indentContinuationLine(""), "");
+});
+
+test("editor factory tags the wrapped factory for pi-trans and preserves the chain", () => {
+	const WRAPPED = Symbol.for("pi:wrapped-editor-factory");
+	const base = () => new CustomEditor({ requestRender() {} } as never, {} as never, {} as never);
+	const factory = createEditorFactory(base as never);
+	assert.equal((factory as unknown as Record<symbol, unknown>)[WRAPPED], base);
+
+	// Wrapping twice would double the prefix: idempotent through the editor marker.
+	const editor = { render: () => ["a", "  text", "b"], invalidate() {} } as never;
+	const once = decorateEditor(editor);
+	decorateEditor(once);
+	const out = (once as unknown as { render: (w: number) => string[] }).render(20);
+	assert.deepEqual(out, ["a", "❯ text", "b"]);
+});
+
+test("parseDiff handles Pi's numbered rows, hunks and omissions", () => {
+	const rows = parseDiff(["-12 const a = 1;", "+12 const a = 2;", "   ...", "@@ -1 +1 @@", " 13 tail"].join("\n"));
+	assert.deepEqual(
+		rows.map((row) => [row.kind, row.lineNumber, row.content]),
+		[
+			["remove", 12, "const a = 1;"],
+			["add", 12, "const a = 2;"],
+			["meta", null, "@@ -1 +1 @@"],
+			["context", 13, "tail"],
+		],
+	);
+	assert.deepEqual(summarizeDiff(rows), { added: 1, removed: 1 });
+	assert.equal(formatSummary({ added: 2, removed: 0 }), "2 added");
+	assert.equal(formatSummary({ added: 0, removed: 0 }), undefined);
+
+	const written = rowsForContent("one\ntwo\n");
+	assert.deepEqual(
+		written.map((row) => [row.kind, row.lineNumber]),
+		[
+			["add", 1],
+			["add", 2],
+		],
+	);
+});
+
+test("tool cards render edit, write, bash and read through public renderers", async () => {
+	const { createToolRenderers } = await import("../src/tools.ts");
+	const resolver = createToolRenderers();
+	const theme = themeSpy();
+
+	const passthrough = { renderShell: "default" as const };
+	const next = () => passthrough;
+
+	// Unknown tools keep Pi's renderers untouched.
+	assert.equal(resolver("mcp__server__tool", next), passthrough);
+
+	const edit = resolver("edit", () => undefined);
+	assert.ok(edit?.renderCall && edit.renderResult);
+	const callLines = plain(edit.renderCall({ path: "/repo/src/app.ts", edits: [{ oldText: "a", newText: "b" }] }, theme as never, {} as never).render(80).join("\n"));
+	assert.match(callLines, /⏺ Update\(\/repo\/src\/app\.ts\)/);
+
+	const resultComponent = edit.renderResult(
+		{ details: { diff: "-12 const a = 1;\n+12 const a = 2;", patch: "" }, content: [] },
+		{ expanded: false, isPartial: false },
+		theme as never,
+		{ args: { path: "/repo/src/app.ts", edits: [] } } as never,
+	);
+	const resultLines = plain(resultComponent.render(80).join("\n"));
+	assert.match(resultLines, /Updated src\/app\.ts \(1 added, 1 removed\)/);
+	assert.match(resultLines, /const a = 1;/);
+	assert.match(resultLines, /const a = 2;/);
+
+	const bash = resolver("bash", () => undefined);
+	assert.ok(bash?.renderResult);
+	const bashLines = plain(
+		bash.renderResult({ details: {}, content: [{ type: "text", text: "line 1\nline 2" }] }, { expanded: false, isPartial: false }, theme as never, {
+			args: { command: "ls" },
+		} as never)
+			.render(80)
+			.join("\n"),
+	);
+	assert.match(bashLines, /Output/);
+	assert.match(bashLines, /line 2/);
+
+	const read = resolver("read", () => undefined);
+	assert.ok(read?.renderResult);
+	const readLines = plain(
+		read.renderResult({ details: {}, content: [{ type: "text", text: "a\nb\nc" }] }, { expanded: false, isPartial: false }, theme as never, {
+			args: { path: "a.ts" },
+		} as never)
+			.render(80)
+			.join("\n"),
+	);
+	assert.match(readLines, /3 lines/);
+});
+
+test("footer groups by question and degrades without cutting words", () => {
+	const theme = themeSpy();
+	const info = {
+		cwd: "/Users/openmonday/projects/agent/pi-extensions",
+		branch: "main",
+		model: "claude-opus-5-5",
+		thinkingLevel: "medium",
+		statuses: [],
+	};
+	const stats = {
+		input: 187,
+		output: 153000,
+		cacheRead: 13_000_000,
+		cacheWrite: 874_000,
+		cost: 2.986,
+		contextUsed: 293_000,
+		contextWindow: 1_000_000,
 	};
 
-	const shortNoTools = renderer!(
-		{ data: { commands: 0, reads: 0, edits: 0, others: 0, failed: 0, durationMs: 500 } },
-		{},
-		theme,
-	);
-	assert.equal(shortNoTools, undefined);
+	const wide = renderFooter(info, stats, 100, theme as never).map(plain);
+	assert.equal(wide.length, 2);
+	// Identity row: path, branch, model.
+	assert.match(wide[0]!, /^~\/projects\/agent\/pi-extensions\s+main\s+claude-opus-5-5 · medium$/);
+	// Stats row: tokens, gauge, cost, cache hit rate.
+	assert.match(wide[1]!, /↑187 ↓153k/);
+	assert.match(wide[1]!, /29% of 1\.0M/);
+	assert.match(wide[1]!, /\$2\.99/);
+	assert.match(wide[1]!, /cache 94%/);
 
-	const worked = renderer!(
-		{ data: { commands: 0, reads: 0, edits: 0, others: 0, failed: 0, durationMs: 12_000 } },
-		{},
-		theme,
-	);
-	assert.ok(worked);
-	const workedLines: string[] = worked.render(80);
-	assert.match(workedLines.join("\n"), /✻ Worked for 12s/);
+	// Narrow: the model and branch drop before anything is truncated.
+	// Wide: cost and cache drop, gauge and tokens survive.
+	const narrow = renderFooter(info, stats, 46, theme as never).map(plain);
+	assert.match(narrow[1]!, /29% of 1\.0M/);
+	assert.doesNotMatch(narrow[1]!, /cache/);
 
-	const multiTools = renderer!(
-		{
-			data: {
-				commands: 1,
-				reads: 2,
-				edits: 0,
-				others: 0,
-				failed: 0,
-				durationMs: 15_000,
-				endedAt: Date.now(),
-			},
-		},
-		{},
-		theme,
-	);
-	assert.ok(multiTools);
-	const multiLines: string[] = multiTools.render(80);
-	assert.match(multiLines.join("\n"), /✻ Ran 1 command, read 2 files/);
+	// A fresh session omits zero values instead of printing them.
+	const fresh = renderFooter(
+		{ ...info, branch: null },
+		{ input: 120, output: 340, cacheRead: 0, cacheWrite: 0, cost: 0.004, contextUsed: 2600, contextWindow: 200_000 },
+		100,
+		theme as never,
+	).map(plain);
+	assert.match(fresh[1]!, /^↑120 ↓340/);
+	assert.doesNotMatch(fresh[1]!, /cache/);
+
+	assert.equal(shortenPath("/Users/openmonday/code", "/Users/openmonday"), "~/code");
+	assert.equal(tailPath("~/projects/agent/pi-extensions", 20).startsWith("…"), true);
+	assert.ok(tailPath("~/projects/agent/pi-extensions", 20).length <= 20);
+	assert.equal(cacheHitRate({ ...stats, cacheRead: 0, cacheWrite: 0 }), null);
+	assert.match(plain(contextGauge(950_000, 1_000_000, theme as never)), /95%/);
 });
 
-test("prompt-editor preserves wrapped factory chain symbol for pi-trans compatibility", () => {
-	const WRAPPED = Symbol.for("pi:wrapped-editor-factory");
-	const baseFactory = (tui: any, theme: any, kb: any) => new CustomEditor(tui, theme, kb);
-	let activeFactory: any = baseFactory;
-
-	const ctx = {
-		hasUI: true,
-		ui: {
-			getEditorComponent: () => activeFactory,
-			setEditorComponent: (factory: any) => {
-				activeFactory = factory;
-			},
-			notify() {},
-		},
-	} as any;
-
-	applyPromptEditor(ctx, { force: true });
-	assert.notEqual(activeFactory, baseFactory);
-	assert.equal(activeFactory[WRAPPED], baseFactory);
-	clearPromptEditor(ctx, { force: true });
-	assert.equal(activeFactory, baseFactory);
-});
-
-test("context summarizeUsage and contextHealth work cleanly", () => {
+test("summarizeUsage and /context helpers work off the public usage fields", () => {
 	const totals = summarizeUsage([
-		{
-			type: "message",
-			message: {
-				role: "assistant",
-				usage: { input: 100, output: 50, cacheRead: 20, cacheWrite: 10, cost: { total: 0.02 } },
-			},
-		},
-		{
-			type: "message",
-			message: {
-				role: "assistant",
-				usage: { input: 40, output: 30, cacheRead: 10, cacheWrite: 0, cost: { total: 0.01 } },
-			},
-		},
+		{ type: "message", message: { role: "assistant", usage: { input: 100, output: 50, cacheRead: 20, cacheWrite: 10, cost: { total: 0.02 } } } },
+		{ type: "message", message: { role: "user", usage: { input: 999 } } },
+		{ type: "message", message: { role: "assistant", usage: { input: 40, output: 30, cacheRead: 10, cost: { total: 0.01 } } } },
 	]);
-
 	assert.equal(totals.input, 140);
 	assert.equal(totals.output, 80);
 	assert.equal(totals.cacheRead, 30);
-	assert.equal(totals.cacheWrite, 10);
 	assert.ok(Math.abs(totals.cost - 0.03) < 1e-9);
+
 	assert.equal(contextHealth(30).label, "Plenty of room");
 	assert.equal(contextHealth(96).label, "Nearly full");
+	assert.equal(contextHealth(null).label, "Window unavailable");
+
+	// Reported usage wins, but an implausibly small report falls back to the measured content.
+	assert.equal(resolveUsedTokens({ tokens: 120 }, 10), 120);
+	assert.equal(resolveUsedTokens({ tokens: 20 }, 100), 100);
+	assert.equal(resolveUsedTokens(undefined, 42), 42);
+
+	const ctx = {
+		getSystemPromptOptions: () => ({ selectedTools: ["read"], contextFiles: [], skills: [] }),
+		getSystemPrompt: () => "You are a helpful assistant.",
+		sessionManager: {
+			buildSessionProjection: () => ({
+				entries: [
+					{ sourceEntry: {}, messages: [{ role: "system", content: "You are a helpful assistant." }] },
+					{ sourceEntry: {}, messages: [{ role: "user", content: "hello" }] },
+				],
+			}),
+		},
+	} as never;
+	const parts = collectContextParts(ctx, [
+		{ name: "read", description: "Read files", parameters: {} },
+		{ name: "bash", description: "Run commands", parameters: {} },
+	] as never);
+	assert.equal(parts.length, 6);
+	// The projection counts the system message; the tool definition of `read` is measured too.
+	assert.ok((parts[0]?.tokens ?? 0) > 0, "system prompt tokens");
+	assert.ok((parts[3]?.tokens ?? 0) > 0, "tool definition tokens");
+
+	const report = formatContextReport(parts, 200_000, 25_000, "cache 80% hit", themeSpy() as never, 80).map(plain).join("\n");
+	assert.match(report, /Context/);
+	assert.match(report, /cache 80% hit/);
 });

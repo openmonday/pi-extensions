@@ -8,10 +8,6 @@
   "pi": {
     "extensions": [
       "./src/index.ts"
-    ],
-    "themes": [
-      "./themes/cc-dark.json",
-      "./themes/cc-light.json"
     ]
   },
   "scripts": {
