@@ -390,6 +390,57 @@ test("decorated editor leaves slash-command autocomplete rows and bottom border 
 	}
 });
 
+test("decorated editor preserves pasted image paths 1:1 and aligns mouse clicks across paddingX values", () => {
+	const editorTheme = {
+		borderColor: (s: string) => s,
+		selectList: {
+			selectedPrefix: (s: string) => s,
+			selectedText: (s: string) => s,
+			description: (s: string) => s,
+			scrollInfo: (s: string) => s,
+			noMatch: (s: string) => s,
+		},
+	};
+	const keybindings = { matches: () => false };
+	const imagePath = "/var/folders/px/x_52bp3d05q_j6_xdrmqx77r0000gq/T/pi-clipboard-6c19f510-c89f-49d3-8dd0-cc6a4faec797.png";
+
+	for (const paddingX of [0, 1, 2]) {
+		const editor = new CustomEditor(
+			{ terminal: { rows: 24, columns: 120 }, requestRender() {} } as never,
+			editorTheme as never,
+			keybindings as never,
+			{ paddingX },
+		);
+		decorateEditor(editor);
+
+		// Pasted clipboard image paths are never rewritten to `[image]` so display matches buffer 1:1.
+		editor.setText(`${imagePath} hello`);
+		const pathRendered = editor.render(120).map(plain).join("\n");
+		assert.ok(pathRendered.includes(imagePath), `expected intact image path for paddingX=${paddingX}`);
+		assert.ok(!pathRendered.includes("[image]"), "should not rewrite pasted image paths");
+
+		// Clicking on character index 5 (`f` in `abcdefg`) lands the cursor on column 5 regardless of paddingX.
+		editor.setText("abcdefg");
+		const lines = editor.render(60);
+		const textStart = plain(lines[1]!).indexOf("abcdefg");
+		assert.ok(textStart >= 2, `prompt prefix precedes text for paddingX=${paddingX}`);
+		editor.handleMouse({
+			type: "click",
+			button: "left",
+			x: textStart + 5,
+			y: 1,
+			screenX: textStart + 5,
+			screenY: 1,
+			width: 60,
+			height: lines.length,
+			shift: false,
+			alt: false,
+			ctrl: false,
+		});
+		assert.equal(editor.getCursor().col, 5, `click landed on exact char for paddingX=${paddingX}`);
+	}
+});
+
 test("editor factory tags the wrapped factory for pi-trans and preserves the chain", () => {
 	const WRAPPED = Symbol.for("pi:wrapped-editor-factory");
 	const base = () => new CustomEditor({ requestRender() {} } as never, {} as never, {} as never);
@@ -497,9 +548,10 @@ test("tool cards restore 46be1b6 self-shell style across built-in, MCP, codemode
 	);
 	assert.match(mcpCall, /✓ MCP Context7 Query Docs react · hooks/);
 
-	// Edit card: relative cwd path, `⎿ +1 -1` header, tinted `▌│` diff rows.
-	const edit = resolver("edit", () => undefined);
+	// Edit card: overrides Pi's built-in `edit` even though Pi's built-in edit sets `renderShell: "self"`.
+	const edit = resolver("edit", () => ({ renderShell: "self" as const }));
 	assert.equal(edit?.renderShell, "self");
+	assert.ok(edit?.renderCall && edit?.renderResult);
 	const editCall = plain(
 		edit!.renderCall!(
 			{ path: "/repo/src/app.ts", edits: [{ oldText: "a", newText: "b" }] },

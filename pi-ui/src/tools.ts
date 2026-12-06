@@ -460,17 +460,38 @@ function collapsedSummary(
 	return `${lines} ${lines === 1 ? "line" : "lines"} returned`;
 }
 
+const OWNED_TOOL_NAMES: ReadonlySet<string> = new Set([
+	"read",
+	"edit",
+	"write",
+	"grep",
+	"find",
+	"ls",
+	"bash",
+	"powershell",
+	"pwsh",
+	"sh",
+	"zsh",
+	"cmd",
+	"codemode",
+	"ask_user",
+	"ask_user_question",
+	"subagent",
+	"agent",
+]);
+
 // ── public resolver ──────────────────────────────────────────────────────────
 /**
  * Claude Code-style `renderShell: "self"` tool renderers for built-in, extension, and MCP tools.
- * Any tool that already declares `renderShell: "self"` (custom framing) is left untouched.
+ * Built-in/owned tools (including Pi's native `edit`, which itself declares `renderShell: "self"`)
+ * always get the Claude Code card; unknown third-party tools that explicitly declare `renderShell: "self"`
+ * keep their custom framing.
  */
 export function createToolRenderers(): ToolRendererResolver {
 	return (toolName, next) => {
 		const inherited = next();
-		if (inherited?.renderShell === "self") return inherited;
-
 		const lower = toolName.toLowerCase();
+		if (inherited?.renderShell === "self" && !OWNED_TOOL_NAMES.has(lower)) return inherited;
 
 		return {
 			...inherited,

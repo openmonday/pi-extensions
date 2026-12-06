@@ -15,7 +15,15 @@ import {
 	type KeybindingsManager,
 	type Theme,
 } from "@earendil-works/pi-coding-agent";
-import { type Color, type EditorComponent, type EditorTheme, type TUI, mixColors, rgbColor } from "@earendil-works/pi-tui";
+import {
+	type Color,
+	type EditorComponent,
+	type EditorTheme,
+	type TUI,
+	type TuiMouseEvent,
+	mixColors,
+	rgbColor,
+} from "@earendil-works/pi-tui";
 
 /** `❯ ` is two columns: glyph plus space. */
 export const PROMPT_PREFIX = "❯ ";
@@ -167,43 +175,55 @@ function findLastContentIndex(
 	return lines.length - 2;
 }
 
-/**
- * Pi pastes clipboard images as a temp file (`/var/folders/…/pi-clipboard-<uuid>.png`). The path
- * is noise in the prompt: it is long, it wraps, and it says nothing a user needs. Collapse it to
- * `[image]` for display only — the editor keeps the real path, so submission is unaffected.
- */
-const CLIPBOARD_IMAGE = /\S*\/pi-clipboard-[0-9a-f-]{8,}\.(png|jpe?g|gif|webp|bmp)/gi;
-
-export function compactClipboardPaths(text: string): string {
-	return text.replace(CLIPBOARD_IMAGE, "[image]");
-}
-
 /** Marker so a wrapped editor is decorated exactly once. */
 const DECORATED = Symbol.for("pi-ui:prompt-editor-decorated");
 
 type RenderableEditor = EditorComponent & {
 	[DECORATED]?: boolean;
 	isShowingAutocomplete?: () => boolean;
+	getPaddingX?: () => number;
+	paddingX?: number;
+	handleMouse?: (event: TuiMouseEvent) => unknown;
 };
+
+/**
+ * Compute how many columns `applyLinePrefix` shifted content text to the right on content rows.
+ * When the editor has `paddingX >= 2`, `❯ ` consumes two spaces of left padding and shifts nothing;
+ * when `paddingX < 2`, text shifts right by `PROMPT_COLUMNS - paddingX` columns, which `handleMouse`
+ * must subtract back so clicks land on the exact character under the cursor.
+ */
+function contentShiftColumns(editor: RenderableEditor, width: number): number {
+	const rawPadding = typeof editor.getPaddingX === "function" ? editor.getPaddingX() : (editor.paddingX ?? 0);
+	const maxPadding = Math.max(0, Math.floor((width - 1) / 2));
+	const effectivePadding = Math.max(0, Math.min(rawPadding, maxPadding));
+	return Math.max(0, PROMPT_COLUMNS - effectivePadding);
+}
 
 /**
  * Add the prefix to one editor instance's output. Rows are `border, content…, border[, autocomplete…]`;
  * borders, autocomplete rows, and blank rows (a trailing empty line, an image row) are left alone.
+ * Content text itself (including pasted image file paths) is kept 1:1 with the editor buffer so
+ * cursor placement and mouse clicks stay accurate.
  */
 export function decorateEditor<T extends EditorComponent>(editor: T, enabled = true): T {
 	const target = editor as RenderableEditor;
 	if (!enabled || target[DECORATED] || typeof target.render !== "function") return editor;
 
+	let lastContentRow = 0;
 	const original = target.render.bind(target);
 	target.render = (width: number): string[] => {
 		const lines = [...original(width)];
-		if (width < PROMPT_COLUMNS + 1 || lines.length < 3) return lines;
+		if (width < PROMPT_COLUMNS + 1 || lines.length < 3) {
+			lastContentRow = 0;
+			return lines;
+		}
 		try {
 			const showingAutocomplete =
 				typeof target.isShowingAutocomplete === "function" ? target.isShowingAutocomplete() : undefined;
 			const lastContent = findLastContentIndex(lines, width, showingAutocomplete);
+			lastContentRow = lastContent;
 			for (let index = 1; index <= lastContent; index++) {
-				const line = compactClipboardPaths(lines[index] ?? "");
+				const line = lines[index] ?? "";
 				lines[index] = index === 1 ? prefixPromptLine(line) : indentContinuationLine(line);
 			}
 		} catch {
@@ -211,6 +231,18 @@ export function decorateEditor<T extends EditorComponent>(editor: T, enabled = t
 		}
 		return lines;
 	};
+
+	if (typeof target.handleMouse === "function") {
+		const originalHandleMouse = target.handleMouse.bind(target);
+		target.handleMouse = (event: TuiMouseEvent) => {
+			const shift = contentShiftColumns(target, event.width);
+			if (shift > 0 && event.y >= 1 && event.y <= lastContentRow) {
+				return originalHandleMouse({ ...event, x: Math.max(0, event.x - shift) });
+			}
+			return originalHandleMouse(event);
+		};
+	}
+
 	try {
 		target[DECORATED] = true;
 	} catch {

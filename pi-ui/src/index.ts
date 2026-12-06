@@ -107,7 +107,6 @@ export {
 export {
 	WORKING_STAR_GLYPHS,
 	WORKING_STAR_INTERVAL_MS,
-	compactClipboardPaths,
 	createEditorFactory,
 	decorateEditor,
 	indentContinuationLine,
