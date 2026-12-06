@@ -1,67 +1,51 @@
 /**
- * Claude Code style startup header: the animated Braille moon on the left, a short identity
- * block on the right, one dim hint line underneath. Borderless by design.
+ * Startup header: a pure, borderless, continuously animated panoramic Braille moon scene.
  *
- * One of the moon designs is picked at random per session, so the header differs from run to
- * run. Installed through `ctx.ui.setHeader()`; the component owns its own animation timer and
- * asks the TUI for a render on each tick. Every design settles on a still frame, so the timer
- * stops. When animations are off it renders the first frame once.
+ * No welcome copy, model line, cwd, or shortcut hints — the footer already surfaces session
+ * metadata, leaving the full header width for the moon, stars, clouds, sea, and meteors.
+ *
+ * One design is picked at random per session and plays continuously via its own interval timer
+ * until `dispose()`. When animations are off, it renders frame 0 once.
  */
 
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { type TUI, truncateToWidth } from "@earendil-works/pi-tui";
 import {
+	MASCOT_MAX_WIDTH,
 	MASCOT_ROW_COUNT,
-	MASCOT_WIDTH,
-	mascotDesignName,
 	mascotFrame,
 	mascotFrameCount,
 	randomDesign,
 } from "./mascot.ts";
 
-/** Left gutter before the mascot and the gap between mascot and text. */
-const GUTTER = "  ";
-const GAP = "  ";
-/** Straight column where the identity block starts; exported so tests can assert alignment. */
-export const HEADER_TEXT_COLUMN = GUTTER.length + MASCOT_WIDTH + GAP.length;
-const MASCOT_INTERVAL_MS = 90;
-const HINT = "/ commands · ! bash · ? help";
+/** Frame cadence (~10 fps): smooth, fluid celestial motion with negligible CPU overhead. */
+export const HEADER_INTERVAL_MS = 100;
 
-export type HeaderMeta = {
-	model?: string;
-	cwd?: string;
-	thinkingLevel?: string;
-};
-
-function identityLines(meta: HeaderMeta, theme: Theme): string[] {
-	const welcome = `${theme.bold("Welcome back!")}`;
-	const model = meta.model ? theme.fg("accent", meta.model) : theme.fg("dim", "default model");
-	const thinking = meta.thinkingLevel ? theme.fg("dim", ` · thinking ${meta.thinkingLevel}`) : "";
-	const cwd = meta.cwd ? theme.fg("muted", meta.cwd) : "";
-	const lines = [welcome, `${model}${thinking}`, cwd].filter((line) => line.length > 0);
-	return lines;
+/** Choose the panoramic scene width for a terminal of `width` columns. */
+export function headerSceneWidth(width: number): number {
+	if (width <= 0) return 0;
+	if (width < 36) return width;
+	return Math.min(MASCOT_MAX_WIDTH, width - 4);
 }
 
 /**
- * Header body at `width`: mascot column on the left, identity block on the right, hint last.
- * Rows are always `MASCOT_ROW_COUNT + 1` tall so the animation never changes the height.
+ * Header body at `width`: purely the centered panoramic Braille moon scene with no text.
+ * Row count is always `MASCOT_ROW_COUNT` so the animation never shifts layout height.
  */
 export function renderHeaderLines(
 	width: number,
 	theme: Theme,
-	meta: HeaderMeta,
 	frame = 0,
 	design = 0,
 ): string[] {
-	const mascot = mascotFrame(frame, theme, design);
-	const text = identityLines(meta, theme);
+	const sceneWidth = headerSceneWidth(width);
+	if (sceneWidth <= 0) return Array.from({ length: MASCOT_ROW_COUNT }, () => "");
+	const leftPad = " ".repeat(Math.max(0, Math.floor((width - sceneWidth) / 2)));
+	const mascot = mascotFrame(frame, theme, design, sceneWidth);
 	const rows: string[] = [];
 	for (let row = 0; row < MASCOT_ROW_COUNT; row++) {
-		const left = GUTTER + (mascot[row] ?? "");
-		const right = text[row] ?? "";
-		rows.push(truncateToWidth(`${left}${GAP}${right}`, width, "…"));
+		rows.push(truncateToWidth(`${leftPad}${mascot[row] ?? ""}`, width, ""));
 	}
-	rows.push(truncateToWidth(`${GUTTER}${theme.fg("dim", HINT)}`, width, "…"));
 	return rows;
 }
 
@@ -72,18 +56,17 @@ type HeaderComponent = {
 };
 
 /**
- * Build the animated header component. The timer stops on the last frame and on `dispose()`,
- * so a settled header costs nothing per render.
+ * Build the continuously animated header component. The timer loops smoothly across every frame
+ * of the chosen design and cleans up on `dispose()`.
  */
 export function createHeaderComponent(
 	tui: TUI,
 	theme: Theme,
-	meta: HeaderMeta,
-	options: { animate: boolean; design?: number },
+	options: { animate: boolean; design?: number; intervalMs?: number },
 ): HeaderComponent {
-	// One design per session: picked here rather than per render so the intro cannot restart.
 	const design = options.design ?? randomDesign();
 	const frameCount = mascotFrameCount(design);
+	const intervalMs = options.intervalMs ?? HEADER_INTERVAL_MS;
 	let frame = 0;
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let cached: string[] | undefined;
@@ -100,24 +83,20 @@ export function createHeaderComponent(
 	};
 
 	const tick = () => {
-		if (frame >= frameCount - 1) {
-			stop();
-			return;
-		}
-		frame += 1;
+		frame = (frame + 1) % frameCount;
 		invalidate();
 		tui.requestRender();
 	};
 
 	if (options.animate && frameCount > 1) {
-		timer = setInterval(tick, MASCOT_INTERVAL_MS);
+		timer = setInterval(tick, intervalMs);
 		(timer as unknown as { unref?: () => void }).unref?.();
 	}
 
 	return {
 		render(width: number): string[] {
 			if (cached && cachedWidth === width) return cached;
-			cached = renderHeaderLines(width, theme, meta, frame, design);
+			cached = renderHeaderLines(width, theme, frame, design);
 			cachedWidth = width;
 			return cached;
 		},

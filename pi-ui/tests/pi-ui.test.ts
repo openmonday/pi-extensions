@@ -6,15 +6,18 @@ import piUi, {
 	DEFAULT_OPTIONS,
 	MASCOT_DESIGN_COUNT,
 	MASCOT_FRAME_COUNT,
+	MASCOT_MAX_WIDTH,
 	MASCOT_ROW_COUNT,
 	MASCOT_WIDTH,
 	collectContextParts,
 	config,
 	contextHealth,
 	createEditorFactory,
+	createHeaderComponent,
 	decorateEditor,
 	formatContextReport,
 	formatSummary,
+	headerSceneWidth,
 	cacheHitRate,
 	contextGauge,
 	renderFooter,
@@ -34,6 +37,7 @@ import piUi, {
 	summarizeDiff,
 	summarizeUsage,
 } from "../src/index.ts";
+import { CombinedAutocompleteProvider } from "@earendil-works/pi-tui";
 
 /** Theme stub: keeps text readable while still proving color helpers were used. */
 function themeSpy() {
@@ -223,49 +227,75 @@ test("loads cleanly through Pi's extension loader without calling action methods
 	assert.deepEqual([...result.extensions[0]!.handlers.keys()], ["session_start"]);
 });
 
-test("every moon design keeps a constant row count and width", () => {
+test("every moon design keeps a constant row count, adapts to width, and loops smoothly", () => {
 	const theme = themeSpy();
 	for (let design = 0; design < MASCOT_DESIGN_COUNT; design++) {
 		const frames = mascotFrameCount(design);
 		assert.ok(frames > 1 && frames <= MASCOT_FRAME_COUNT, `design ${design} frames`);
-		// Past the intro a design must hold its settled frame rather than drift.
-		for (let frame = 0; frame < frames + 4; frame++) {
-			const rows = mascotFrame(frame, theme as never, design);
-			assert.equal(rows.length, MASCOT_ROW_COUNT, `design ${design} frame ${frame} rows`);
+
+		// Sample across the cycle plus wrap-around to verify seamless looping without freezing.
+		const sampleFrames = [0, 1, Math.floor(frames / 3), Math.floor((frames * 2) / 3), frames - 1, frames];
+		const rendered = sampleFrames.map((frame) => mascotFrame(frame, theme as never, design));
+		for (const rows of rendered) {
+			assert.equal(rows.length, MASCOT_ROW_COUNT, `design ${design} rows`);
 			for (const row of rows) {
-				assert.equal(visibleWidth(row), MASCOT_WIDTH, `design ${design} frame ${frame} width`);
+				assert.equal(visibleWidth(row), MASCOT_WIDTH, `design ${design} width`);
 			}
+		}
+		// Frame `frames` wraps cleanly back to frame `0`.
+		assert.deepEqual(rendered[rendered.length - 1], rendered[0], `design ${design} wraps cleanly`);
+		// The animation must visibly change across the loop rather than staying static.
+		assert.notDeepEqual(rendered[0], rendered[2], `design ${design} animates`);
+
+		// Responsive widths keep exact requested columns and constant height.
+		for (const width of [20, 48, MASCOT_MAX_WIDTH]) {
+			const rows = mascotFrame(0, theme as never, design, width);
+			assert.equal(rows.length, MASCOT_ROW_COUNT);
+			for (const row of rows) assert.equal(visibleWidth(row), width);
 		}
 	}
 });
 
-test("a design is picked at random per session and the intro stops on its last frame", () => {
+test("a design is picked at random per session with ASCII names", () => {
 	assert.equal(randomDesign(() => 0), 0);
 	assert.equal(randomDesign(() => 0.999), MASCOT_DESIGN_COUNT - 1);
 	assert.equal(randomDesign(() => 1), 0);
-	// Names are ASCII: the header must stay readable in any locale.
 	for (let design = 0; design < MASCOT_DESIGN_COUNT; design++) {
 		assert.match(mascotDesignName(design), /^[\x20-\x7e]+$/);
 	}
 });
 
-test("startup header keeps its height across the animation and contains mascot + identity", () => {
+test("startup header renders only the centered moon scene without text and animates continuously", async () => {
 	const theme = themeSpy();
-	const meta = { model: "anthropic/claude", cwd: "~/project", thinkingLevel: "high" };
-	const first = renderHeaderLines(80, theme as never, meta, 0, 0);
-	const last = renderHeaderLines(80, theme as never, meta, MASCOT_FRAME_COUNT - 1, 0);
-	// Every design fits the same box, so the identity column never shifts between sessions.
-	for (let design = 1; design < MASCOT_DESIGN_COUNT; design++) {
-		const rows = renderHeaderLines(80, theme as never, meta, 0, design);
-		assert.equal(rows.length, MASCOT_ROW_COUNT + 1);
+	for (const width of [24, 60, 120]) {
+		const first = renderHeaderLines(width, theme as never, 0, 0);
+		assert.equal(first.length, MASCOT_ROW_COUNT);
+		for (const row of first) assert.ok(visibleWidth(row) <= width);
+		const text = plain(first.join("\n"));
+		// No welcome copy, model line, cwd, or shortcut hints.
+		assert.doesNotMatch(text, /[A-Za-z0-9]/);
+		assert.doesNotMatch(text, /Welcome|commands|bash|help/);
 	}
-	assert.equal(first.length, MASCOT_ROW_COUNT + 1);
-	assert.equal(last.length, first.length);
-	for (const row of first) assert.ok(visibleWidth(row) <= 80);
-	const text = plain(first.join("\n"));
-	assert.match(text, /Welcome back!/);
-	assert.match(text, /anthropic\/claude/);
-	assert.match(text, /~\/project/);
+	assert.equal(headerSceneWidth(120), MASCOT_MAX_WIDTH);
+	assert.equal(headerSceneWidth(24), 24);
+
+	// The header component ticks continuously until disposed.
+	let renders = 0;
+	const tui = { requestRender: () => { renders += 1; } };
+	const header = createHeaderComponent(tui as never, theme as never, {
+		animate: true,
+		design: 0,
+		intervalMs: 10,
+	});
+	const initial = header.render(80);
+	await new Promise((resolve) => setTimeout(resolve, 55));
+	const later = header.render(80);
+	const rendersBeforeDispose = renders;
+	header.dispose();
+	await new Promise((resolve) => setTimeout(resolve, 35));
+	assert.ok(rendersBeforeDispose >= 2, `expected continuous renders, got ${rendersBeforeDispose}`);
+	assert.notDeepEqual(initial, later);
+	assert.equal(renders, rendersBeforeDispose, "dispose stops the animation timer");
 });
 
 test("prompt prefix adds ❯ and hangs wrapped rows two columns under the text", () => {
@@ -287,6 +317,56 @@ test("prompt prefix adds ❯ and hangs wrapped rows two columns under the text",
 	// Blank rows (trailing empty line, image rows) stay untouched.
 	assert.equal(prefixPromptLine("   "), "   ");
 	assert.equal(indentContinuationLine(""), "");
+
+	// Leading ANSI sequences are preserved intact and never sliced in half.
+	assert.equal(prefixPromptLine("\u001b[38;2;200;100;50m→ context"), "\u001b[38;2;200;100;50m❯ → context");
+	assert.equal(indentContinuationLine("\u001b[38;2;200;100;50m  → context"), "\u001b[38;2;200;100;50m  → context");
+});
+
+test("decorated editor leaves slash-command autocomplete rows and bottom border untouched", async () => {
+	const tui = { terminal: { rows: 40, columns: 80 }, requestRender() {} };
+	const editorTheme = {
+		borderColor: (s: string) => `\u001b[38;2;80;90;110m${s}\u001b[39m`,
+		selectList: {
+			selectedPrefix: (s: string) => `\u001b[36m${s}\u001b[39m`,
+			selectedText: (s: string) => `\u001b[38;2;200;100;50m${s}\u001b[39m`,
+			description: (s: string) => `\u001b[90m${s}\u001b[39m`,
+			scrollInfo: (s: string) => `\u001b[90m${s}\u001b[39m`,
+			noMatch: (s: string) => `\u001b[90m${s}\u001b[39m`,
+		},
+	};
+	const kb = { matches: () => false, getKeys: () => [] };
+
+	for (const paddingX of [0, 1, 2]) {
+		const editor = new CustomEditor(tui as never, editorTheme as never, kb as never, { paddingX });
+		editor.focused = true;
+		editor.setAutocompleteProvider(
+			new CombinedAutocompleteProvider(
+				[
+					{ name: "context", description: "Show context usage" },
+					{ name: "help", description: "Show help" },
+					{ name: "model", description: "Switch model" },
+				],
+				process.cwd(),
+			),
+		);
+		editor.handleInput("/");
+		await new Promise((resolve) => setTimeout(resolve, 30));
+
+		const before = editor.render(60);
+		assert.ok(before.length > 3, `expected autocomplete rows for paddingX=${paddingX}`);
+		decorateEditor(editor);
+		const after = editor.render(60);
+
+		assert.equal(after.length, before.length);
+		assert.equal(after[0], before[0], "top border untouched");
+		assert.match(plain(after[1]!), /^❯ \//, "prompt row prefixed");
+		assert.equal(visibleWidth(after[1]!), 60, "prompt row keeps exact width");
+		assert.equal(after[2], before[2], "bottom border untouched");
+		assert.deepEqual(after.slice(3), before.slice(3), "autocomplete rows untouched");
+		assert.match(plain(after[3]!), /→ context/, "first letter of selected command preserved");
+		assert.match(plain(after[4]!), /help/, "first letter of unselected command preserved");
+	}
 });
 
 test("editor factory tags the wrapped factory for pi-trans and preserves the chain", () => {

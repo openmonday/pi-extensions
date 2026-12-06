@@ -13,24 +13,13 @@
  * No prototype patching, no private fields, no mouse or scroll reimplementation.
  */
 
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { homedir } from "node:os";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { config, loadOptions, setOptions, type Options } from "./config.ts";
 import contextCommand from "./context.ts";
 import { installWorkingIndicator, installPromptEditor } from "./editor.ts";
 import { createFooterComponent } from "./footer.ts";
-import { createHeaderComponent, type HeaderMeta } from "./header.ts";
+import { createHeaderComponent } from "./header.ts";
 import { createToolRenderers } from "./tools.ts";
-
-function headerMeta(ctx: ExtensionContext): HeaderMeta {
-	const cwd = ctx.cwd ?? process.cwd();
-	const home = homedir();
-	return {
-		model: ctx.model ? [ctx.model.provider, ctx.model.id].filter(Boolean).join("/") : undefined,
-		cwd: cwd === home ? "~" : cwd.startsWith(`${home}/`) ? `~${cwd.slice(home.length)}` : cwd,
-		thinkingLevel: (ctx as { thinkingLevel?: string }).thinkingLevel,
-	};
-}
 
 export default function piUi(pi: ExtensionAPI, overrides?: Partial<Options>): void {
 	setOptions(overrides);
@@ -48,9 +37,8 @@ export default function piUi(pi: ExtensionAPI, overrides?: Partial<Options>): vo
 		if (!ctx.hasUI) return;
 
 		if (config.header) {
-			const meta = headerMeta(ctx);
 			ctx.ui.setHeader((tui, theme) =>
-				createHeaderComponent(tui, theme, meta, { animate: config.animations }),
+				createHeaderComponent(tui, theme, { animate: config.animations }),
 			);
 		}
 
@@ -85,7 +73,7 @@ export {
 	indentContinuationLine,
 	prefixPromptLine,
 } from "./editor.ts";
-export { HEADER_TEXT_COLUMN, createHeaderComponent, renderHeaderLines } from "./header.ts";
+export { HEADER_INTERVAL_MS, createHeaderComponent, headerSceneWidth, renderHeaderLines } from "./header.ts";
 export {
 	cacheHitRate,
 	contextColor,
@@ -102,6 +90,8 @@ export {
 export {
 	MASCOT_DESIGN_COUNT,
 	MASCOT_FRAME_COUNT,
+	MASCOT_MAX_WIDTH,
+	MASCOT_MIN_WIDTH,
 	MASCOT_ROW_COUNT,
 	MASCOT_WIDTH,
 	mascotDesignName,
@@ -111,8 +101,16 @@ export {
 	moonRamp,
 	randomDesign,
 } from "./mascot.ts";
-export { MOON_CELLS_X, MOON_CELLS_Y, MOON_DESIGN_COUNT, MOON_MAX_FRAMES, renderMoon } from "./moon.ts";
-export type { MoonDesign, MoonRamp, Rgb } from "./moon.ts";
+export {
+	MOON_CELLS_X,
+	MOON_CELLS_Y,
+	MOON_DESIGN_COUNT,
+	MOON_MAX_CELLS_X,
+	MOON_MAX_FRAMES,
+	MOON_MIN_CELLS_X,
+	renderMoon,
+} from "./moon.ts";
+export type { MoonDesign, MoonRamp, MoonRenderOptions, Rgb } from "./moon.ts";
 export type { MascotPaint } from "./mascot.ts";
 export { DEFAULT_OPTIONS, config, loadOptions, setOptions } from "./config.ts";
 export type { Options } from "./config.ts";

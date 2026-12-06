@@ -1,12 +1,9 @@
 /**
- * Mascot for the startup header: a Braille moon, drawn from theme colours.
+ * Mascot for the startup header: a panoramic animated Braille moon, drawn from theme colours.
  *
- * The header picks one design per session and plays its intro once; every design settles on a
- * still frame, so the timer stops and a settled header costs nothing per render. Layout is fixed
- * (`MASCOT_ROW_COUNT` rows of `MASCOT_WIDTH` columns) so the animation never shifts the
- * identity block beside it.
- *
- * The artwork itself lives in `moon.ts`; this module is the theme-facing adapter.
+ * The header picks one design per session and loops its animation continuously across the
+ * available header width. The artwork itself lives in `moon.ts`; this module is the theme-facing
+ * adapter.
  */
 
 import type { Theme } from "@earendil-works/pi-coding-agent";
@@ -15,7 +12,9 @@ import {
 	MOON_CELLS_X,
 	MOON_CELLS_Y,
 	MOON_DESIGN_COUNT,
+	MOON_MAX_CELLS_X,
 	MOON_MAX_FRAMES,
+	MOON_MIN_CELLS_X,
 	type MoonRamp,
 	type Rgb,
 	moonDesignName,
@@ -24,11 +23,14 @@ import {
 	renderMoon,
 } from "./moon.ts";
 
-/** Visible columns per row. */
+/** Default visible columns per row when no terminal width is supplied. */
 export const MASCOT_WIDTH = MOON_CELLS_X;
-/** Rows the mascot occupies; constant across every design and frame. */
+/** Minimum and maximum panoramic widths used by the responsive header. */
+export const MASCOT_MIN_WIDTH = MOON_MIN_CELLS_X;
+export const MASCOT_MAX_WIDTH = MOON_MAX_CELLS_X;
+/** Rows the mascot occupies; constant across every design, frame, and width. */
 export const MASCOT_ROW_COUNT = MOON_CELLS_Y;
-/** Upper bound on intro length across all designs. */
+/** Longest loop length across all designs. */
 export const MASCOT_FRAME_COUNT = MOON_MAX_FRAMES;
 /** Designs the header chooses between. */
 export const MASCOT_DESIGN_COUNT = MOON_DESIGN_COUNT;
@@ -50,7 +52,7 @@ function blend(a: Color, b: Color, amount: number): Color {
  * The moon's palette, hung off tokens the theme already defines.
  *
  * `warning` is the warm sunlit regolith in most themes, so the lit face blends it toward `text`;
- * maria are the same colour pulled toward the background, and the night limb sits on `dim`.
+ * maria are the same colour pulled toward `dim`, and the night limb sits on `dim`.
  */
 export function moonRamp(theme: Theme): MoonRamp {
 	const colors = theme.colors;
@@ -69,22 +71,22 @@ export function paintFor(theme: Theme): MascotPaint {
 	return (glyph, rgb) => theme.style(glyph, { fg: rgbColor(rgb[0], rgb[1], rgb[2]) });
 }
 
-/** Render one frame of one design as `MASCOT_ROW_COUNT` rows of `MASCOT_WIDTH` columns. */
-export function mascotFrame(frame: number, theme: Theme, design = 0): string[] {
-	return renderMoon(design, frame, moonRamp(theme), paintFor(theme));
+/** Render one frame of one design as `MASCOT_ROW_COUNT` rows of `width` (default `MASCOT_WIDTH`) columns. */
+export function mascotFrame(frame: number, theme: Theme, design = 0, width = MASCOT_WIDTH): string[] {
+	return renderMoon(design, frame, moonRamp(theme), paintFor(theme), { width });
 }
 
-/** Static first frame, used when animations are off and by tests. */
-export function mascotLines(theme: Theme, design = 0): string[] {
-	return mascotFrame(0, theme, design);
+/** Static hero frame, used when animations are off and by tests. */
+export function mascotLines(theme: Theme, design = 0, width = MASCOT_WIDTH): string[] {
+	return mascotFrame(0, theme, design, width);
 }
 
-/** Intro length of a design, in frames. */
+/** Loop length of a design, in frames. */
 export function mascotFrameCount(design = 0): number {
 	return moonFrameCount(design);
 }
 
-/** Name of a design, for the preview script and for tests. */
+/** Name of a design, for previews and tests. */
 export function mascotDesignName(design = 0): string {
 	return moonDesignName(design);
 }

@@ -25,16 +25,23 @@ const WRAPPED_EDITOR_FACTORY = Symbol.for("pi:wrapped-editor-factory");
 
 export type EditorFactory = (tui: TUI, theme: EditorTheme, keybindings: KeybindingsManager) => EditorComponent;
 
-/** Split a rendered row into its leading padding run and the rest (padding may hold ANSI codes). */
-function splitPadding(line: string): { padding: string; rest: string } {
+type LeadingToken = { kind: "space" } | { kind: "ansi"; value: string };
+
+/**
+ * Scan leading plain spaces and CSI/OSC escape sequences without ever entering APC cursor markers
+ * (`\x1b_pi:…`) or visible text. Keeping ANSI runs as whole tokens guarantees we never slice an
+ * escape sequence in half when replacing leading padding with the prompt prefix.
+ */
+function splitLeading(line: string): { tokens: LeadingToken[]; rest: string } {
+	const tokens: LeadingToken[] = [];
 	let index = 0;
 	while (index < line.length) {
 		const char = line[index];
 		if (char === " ") {
+			tokens.push({ kind: "space" });
 			index += 1;
 			continue;
 		}
-		// CSI / OSC escape runs are zero width; treat them as padding so the prefix lands after them.
 		if (char === "\u001b") {
 			const next = line[index + 1];
 			if (next === "[") {
@@ -47,39 +54,116 @@ function splitPadding(line: string): { padding: string; rest: string } {
 					}
 					cursor += 1;
 				}
+				tokens.push({ kind: "ansi", value: line.slice(index, cursor) });
 				index = cursor;
 				continue;
 			}
 			if (next === "]") {
 				let cursor = index + 2;
-				while (cursor < line.length && line.charCodeAt(cursor) !== 7) cursor += 1;
-				index = Math.min(line.length, cursor + 1);
+				while (cursor < line.length) {
+					if (line.charCodeAt(cursor) === 7) {
+						cursor += 1;
+						break;
+					}
+					if (line[cursor] === "\u001b" && line[cursor + 1] === "\\") {
+						cursor += 2;
+						break;
+					}
+					cursor += 1;
+				}
+				tokens.push({ kind: "ansi", value: line.slice(index, cursor) });
+				index = cursor;
 				continue;
 			}
 		}
 		break;
 	}
-	return { padding: line.slice(0, index), rest: line.slice(index) };
+	return { tokens, rest: line.slice(index) };
+}
+
+/** Trim at most `count` plain trailing spaces so prepending a prefix does not widen the row. */
+function trimTrailingSpaces(text: string, count: number): string {
+	let end = text.length;
+	let remaining = count;
+	while (remaining > 0 && end > 0 && text[end - 1] === " ") {
+		end -= 1;
+		remaining -= 1;
+	}
+	return end === text.length ? text : text.slice(0, end);
 }
 
 /**
- * First content row: `❯ ` sits in the editor's own left padding (dropping one padding column so
+ * Replace up to `PROMPT_COLUMNS` leading spaces with `prefix` while preserving every leading
+ * ANSI escape sequence intact. If fewer than `PROMPT_COLUMNS` leading spaces were available, trim
+ * the excess from trailing padding so the visible row width stays within bounds.
+ */
+function applyLinePrefix(line: string, prefix: string): string {
+	const { tokens, rest } = splitLeading(line);
+	if (!rest.trim()) return line;
+	let toRemove = PROMPT_COLUMNS;
+	const kept: LeadingToken[] = [];
+	// Remove spaces from the right of the leading padding so any outer padding stays on the left.
+	for (let i = tokens.length - 1; i >= 0; i--) {
+		const token = tokens[i]!;
+		if (token.kind === "space" && toRemove > 0) {
+			toRemove -= 1;
+			continue;
+		}
+		kept.push(token);
+	}
+	kept.reverse();
+	const head = kept.map((token) => (token.kind === "space" ? " " : token.value)).join("");
+	const body = toRemove > 0 ? trimTrailingSpaces(rest, toRemove) : rest;
+	return `${head}${prefix}${body}`;
+}
+
+/**
+ * First content row: `❯ ` sits in the editor's own left padding (dropping two padding columns so
  * the text column does not shift), the row's text follows at the usual column.
  */
 export function prefixPromptLine(line: string): string {
-	const { padding, rest } = splitPadding(line);
-	if (!rest.trim()) return line;
-	// The prefix replaces the first padding column pair; keep the remaining padding intact.
-	const head = padding.length > 0 ? padding.slice(0, Math.max(0, padding.length - PROMPT_COLUMNS)) : "";
-	return `${head}${PROMPT_PREFIX}${rest}`;
+	return applyLinePrefix(line, PROMPT_PREFIX);
 }
 
 /** Wrapped rows hang two columns under the prompt text. */
 export function indentContinuationLine(line: string): string {
-	const { padding, rest } = splitPadding(line);
-	if (!rest.trim()) return line;
-	const head = padding.length > 0 ? padding.slice(0, Math.max(0, padding.length - PROMPT_COLUMNS)) : "";
-	return `${head}${" ".repeat(PROMPT_COLUMNS)}${rest}`;
+	return applyLinePrefix(line, " ".repeat(PROMPT_COLUMNS));
+}
+
+const ANSI_ESCAPE = /\u001b(?:\[[0-9;?]*[ -/]*[@-~]|][^\u0007\u001b]*(?:\u0007|\u001b\\)|_[^\u0007\u001b]*(?:\u0007|\u001b\\))/g;
+
+/** Strip terminal escape sequences to inspect structural border rows. */
+function stripEscapes(text: string): string {
+	return text.replace(ANSI_ESCAPE, "");
+}
+
+/**
+ * True when `line` is the editor's bottom horizontal rule (plain rule, scroll indicator rule, or
+ * box-drawn bottom border). Autocomplete rows rendered by Pi's `Editor` sit *below* this row.
+ */
+function isBottomBorder(line: string, width: number): boolean {
+	const plain = stripEscapes(line);
+	if (plain.length === width && /^─+$/.test(plain)) return true;
+	if (/^─+\s+↓\s+\d+\s+more\s*─*$/.test(plain) || /^─── ↓ \d+ more/.test(plain)) return true;
+	if (/^[╰└]─+[╯┘]$/.test(plain)) return true;
+	return false;
+}
+
+/**
+ * Locate the last editor content row. When Pi's autocomplete popup is visible (e.g. `/` commands),
+ * `Editor.render()` appends the suggestion rows *after* the bottom border, so we must stop before
+ * the bottom border rather than decorating through `lines.length - 2`.
+ */
+function findLastContentIndex(
+	lines: readonly string[],
+	width: number,
+	showingAutocomplete: boolean | undefined,
+): number {
+	if (showingAutocomplete === false) return lines.length - 2;
+	for (let i = lines.length - 1; i >= 2; i--) {
+		if (isBottomBorder(lines[i] ?? "", width)) return i - 1;
+	}
+	return lines.length - 2;
 }
 
 /**
@@ -96,11 +180,14 @@ export function compactClipboardPaths(text: string): string {
 /** Marker so a wrapped editor is decorated exactly once. */
 const DECORATED = Symbol.for("pi-ui:prompt-editor-decorated");
 
-type RenderableEditor = EditorComponent & { [DECORATED]?: boolean };
+type RenderableEditor = EditorComponent & {
+	[DECORATED]?: boolean;
+	isShowingAutocomplete?: () => boolean;
+};
 
 /**
- * Add the prefix to one editor instance's output. Rows are `border, content…, border`; blank rows
- * (a trailing empty line, an image row) are left alone.
+ * Add the prefix to one editor instance's output. Rows are `border, content…, border[, autocomplete…]`;
+ * borders, autocomplete rows, and blank rows (a trailing empty line, an image row) are left alone.
  */
 export function decorateEditor<T extends EditorComponent>(editor: T, enabled = true): T {
 	const target = editor as RenderableEditor;
@@ -111,7 +198,9 @@ export function decorateEditor<T extends EditorComponent>(editor: T, enabled = t
 		const lines = [...original(width)];
 		if (width < PROMPT_COLUMNS + 1 || lines.length < 3) return lines;
 		try {
-			const lastContent = lines.length - 2;
+			const showingAutocomplete =
+				typeof target.isShowingAutocomplete === "function" ? target.isShowingAutocomplete() : undefined;
+			const lastContent = findLastContentIndex(lines, width, showingAutocomplete);
 			for (let index = 1; index <= lastContent; index++) {
 				const line = compactClipboardPaths(lines[index] ?? "");
 				lines[index] = index === 1 ? prefixPromptLine(line) : indentContinuationLine(line);
