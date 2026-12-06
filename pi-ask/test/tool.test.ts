@@ -16,24 +16,51 @@ const params = {
   ],
 };
 
-function run(keys: string[], ctxOverrides: object = {}) {
-  const ctx = {
-    hasUI: true,
-    mode: "tui",
-    ui: {
-      custom: async (factory: any) =>
-        new Promise<AskResult>((resolve) => {
-          const c: AskComponent = factory(tui, theme, {}, resolve);
-          for (const k of keys) {
-            c.render(80);
-            c.handleInput(k);
-          }
-          assert.ok(c.render(30).length > 0);
-        }),
-    },
-    ...ctxOverrides,
-  } as any;
-  return askUserTool.execute("id", params as any, undefined, undefined, ctx);
+/** Real keystrokes are never closer together than the component's duplicate-Enter guard. */
+const KEY_GAP_MS = 200;
+
+/** A key sent in the same instant as the previous one (e.g. a duplicate Enter from the terminal). */
+const burst = (key: string) => ({ burst: key });
+type Input = string | ReturnType<typeof burst>;
+
+/**
+ * Feeds keys one by one on a fake clock, spaced like real typing so the
+ * duplicate-Enter guard does not swallow them. Rejects instead of hanging if the
+ * questionnaire is not submitted or cancelled by the last key.
+ */
+async function run(keys: Input[], ctxOverrides: object = {}) {
+  let now = 1_000_000;
+  const realNow = Date.now;
+  Date.now = () => now;
+  try {
+    const ctx = {
+      hasUI: true,
+      mode: "tui",
+      ui: {
+        custom: async (factory: any) =>
+          new Promise<AskResult>((resolve, reject) => {
+            let finished = false;
+            const c: AskComponent = factory(tui, theme, {}, (r: AskResult) => {
+              finished = true;
+              resolve(r);
+            });
+            for (const [i, input] of keys.entries()) {
+              const key = typeof input === "string" ? input : input.burst;
+              if (typeof input === "string") now += KEY_GAP_MS;
+              c.render(80);
+              c.handleInput(key);
+              if (finished && i < keys.length - 1) return reject(new Error(`finished early at key ${i} of ${keys.length}`));
+            }
+            if (!finished) return reject(new Error(`questionnaire still open after ${keys.length} keys`));
+            assert.ok(c.render(30).length > 0);
+          }),
+      },
+      ...ctxOverrides,
+    } as any;
+    return await askUserTool.execute("id", params as any, undefined, undefined, ctx);
+  } finally {
+    Date.now = realNow;
+  }
 }
 
 test("without UI it returns an error telling the agent to ask in plain text", async () => {
@@ -60,4 +87,17 @@ test("review blocks submit until every question is answered; Esc cancels", async
   const res = await run([TAB, TAB, TAB, ENTER, RIGHT, DOWN, ESC]);
   assert.equal((res.details as AskDetails).cancelled, true);
   assert.match((res.content[0] as any).text, /dismissed/);
+});
+
+test("a duplicate Enter right after an auto-advance is ignored, not used to answer the next question", async () => {
+  const keys: Input[] = [
+    ENTER, // Q1 accepted -> Q2
+    burst(ENTER), // duplicate in the same instant: dropped by the guard, Q2 stays unanswered
+    "2", // Q2: toggle B (ignored if we had already jumped to Q3)
+    ENTER, // Q2 answered -> Q3
+    ENTER, ..."x".split(""), ENTER, // Q3: open Other editor, type, save -> review
+    ENTER, // submit
+  ];
+  const res = await run(keys);
+  assert.equal((res.content[0] as any).text, "User answers:\n1. DB: SQLite (recommended)\n2. Extras: B\n3. Name: Other: x");
 });

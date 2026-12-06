@@ -2,7 +2,7 @@ import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-age
 import { Text } from "@earendil-works/pi-tui";
 import { Type, type Static } from "typebox";
 import { AskComponent, type AskResult } from "./component.ts";
-import { formatAnswers, normalize, type Answer, type Question } from "./state.ts";
+import { answerLabels, formatAnswers, normalize, type Answer, type Question } from "./state.ts";
 
 const OptionSchema = Type.Object({
   label: Type.String({ description: "Short answer text." }),
@@ -65,26 +65,28 @@ export const askUserTool: ToolDefinition<typeof Params, AskDetails> = {
     return result(formatAnswers(questions, answers), { questions, answers, cancelled: false });
   },
 
+  // Claude Code style; pi-ui replaces these with its own Q&A tree when loaded.
   renderCall(args, theme) {
     const qs = Array.isArray(args.questions) ? args.questions : [];
     const titles = qs.map((q) => q.title).filter(Boolean).join(", ");
-    return new Text(
-      theme.fg("toolTitle", theme.bold("ask_user ")) +
-        theme.fg("muted", `${qs.length} question${qs.length === 1 ? "" : "s"}`) +
-        (titles ? theme.fg("dim", ` (${titles})`) : ""),
-      0,
-      0
-    );
+    const label = titles || `${qs.length} question${qs.length === 1 ? "" : "s"}`;
+    return new Text(theme.bold("Ask User") + theme.fg("muted", `(${label})`), 0, 0);
   },
 
   renderResult(res, _options, theme) {
+    const gutter = theme.fg("dim", "  ⎿  ");
     const d = res.details;
     const first = res.content[0];
     if (!d || d.answers.length === 0) {
-      return new Text(theme.fg("warning", first?.type === "text" ? first.text : "Cancelled"), 0, 0);
+      const msg = d?.cancelled && !res.isError ? "Declined" : first?.type === "text" ? first.text : "Cancelled";
+      return new Text(gutter + theme.fg(res.isError ? "error" : "warning", msg), 0, 0);
     }
-    const body = formatAnswers(d.questions, d.answers).split("\n").slice(1).join("\n");
-    return new Text(theme.fg("success", "✓ ") + body, 0, 0);
+    const rows = d.questions.map((q, i) => {
+      const labels = answerLabels(q, d.answers[i]);
+      const answer = labels.length ? theme.fg("text", labels.join(", ")) : theme.fg("dim", "(no answer)");
+      return `${i === 0 ? gutter : "     "}${theme.fg("dim", "·")} ${theme.fg("muted", q.question)} ${theme.fg("dim", "→")} ${answer}`;
+    });
+    return new Text(rows.join("\n"), 0, 0);
   },
 };
 
