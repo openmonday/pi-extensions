@@ -1,0 +1,152 @@
+import type { ThinkingPreviewBlock } from "../../feature/thinking/compact.ts";
+import { patchRegistry, TOOL_HOVER_STATE_KEY } from "../../utils/patch-keys.ts";
+import { setHoveredCompactAssistant } from "../compact/mode.ts";
+import type { ToolGroupComponent } from "../tool/grouping.ts";
+import {
+	type ExpandedToolIoView,
+	invalidateIoView,
+	isExpandedToolIoView,
+	type ToolIoSection,
+} from "../tool/tool-io.ts";
+import { type ComponentRowHit, componentAtLocalRow } from "./layout.ts";
+import { setScrollButtonHovered } from "./scroll.ts";
+
+type SharedToolHoverState = { toolCallId: string | null };
+
+/**
+ * Shared hover state host (Symbol.for + globalThis) across module reloads;
+ * tests rely on this cross-instance sharing.
+ */
+export function sharedToolHoverState(): SharedToolHoverState {
+	return patchRegistry.ensure(TOOL_HOVER_STATE_KEY, () => ({ toolCallId: null }));
+}
+
+export function setHoveredToolCallId(toolCallId: string | null): void {
+	sharedToolHoverState().toolCallId = toolCallId;
+}
+
+export function isToolCallHovered(toolCallId: string | null | undefined): boolean {
+	return Boolean(toolCallId && sharedToolHoverState().toolCallId === toolCallId);
+}
+
+let hoveredToolGroup: ToolGroupComponent | null = null;
+
+export function setHoveredToolGroup(group: ToolGroupComponent | null): boolean {
+	if (group === hoveredToolGroup) return false;
+	hoveredToolGroup?.setHintHovered(false);
+	hoveredToolGroup = group;
+	group?.setHintHovered(true);
+	return true;
+}
+
+let hoveredThinking: ThinkingPreviewBlock | null = null;
+
+export function setHoveredThinking(block: ThinkingPreviewBlock | null): boolean {
+	if (block === hoveredThinking) return false;
+	hoveredThinking?.setHintHovered(false);
+	hoveredThinking = block;
+	block?.setHintHovered(true);
+	return true;
+}
+
+let hoveredMessageDisplay: any = null;
+
+export function setHoveredMessageDisplay(component: any): boolean {
+	if (component === hoveredMessageDisplay) return false;
+	hoveredMessageDisplay?.setHintHovered?.(false);
+	hoveredMessageDisplay = component;
+	component?.setHintHovered?.(true);
+	return true;
+}
+
+let hoveredToolIoView: ExpandedToolIoView | null = null;
+let hoveredToolIoSection: ToolIoSection | null = null;
+
+export function setHoveredToolIo(
+	view: ExpandedToolIoView | null,
+	section: ToolIoSection | null,
+): boolean {
+	// resultRendererComponent may be a Text or third-party renderer, or a stale instance after reload.
+	const nextView = isExpandedToolIoView(view) ? view : null;
+	const nextSection = nextView ? section : null;
+	if (nextView === hoveredToolIoView && nextSection === hoveredToolIoSection) return false;
+	if (isExpandedToolIoView(hoveredToolIoView)) {
+		hoveredToolIoView.setHoveredSection(null);
+		invalidateIoView(hoveredToolIoView);
+	}
+	hoveredToolIoView = nextView;
+	hoveredToolIoSection = nextSection;
+	if (nextView) {
+		nextView.setHoveredSection(nextSection);
+		invalidateIoView(nextView);
+	}
+	return true;
+}
+
+/** Shared component hit-testing for hover and click; cached per layout/container/width/row to avoid redundant renders on motion. */
+let fullscreenHoverCacheLayout: unknown = null;
+let fullscreenHoverComponentCache = new WeakMap<object, Map<string, ComponentRowHit | null>>();
+
+export function cachedFullscreenComponentAtRow(
+	layout: any,
+	container: any,
+	row: number,
+	width: number,
+): ComponentRowHit | null {
+	if (!container || typeof container !== "object") return null;
+	if (fullscreenHoverCacheLayout !== layout) {
+		fullscreenHoverCacheLayout = layout;
+		fullscreenHoverComponentCache = new WeakMap();
+	}
+	let rows = fullscreenHoverComponentCache.get(container);
+	if (!rows) {
+		rows = new Map();
+		fullscreenHoverComponentCache.set(container, rows);
+	}
+	const key = `${width}:${row}`;
+	if (rows.has(key)) return rows.get(key) ?? null;
+	const hit = componentAtLocalRow(container, row, width);
+	rows.set(key, hit);
+	return hit;
+}
+
+/** Fullscreen mouse hover target. */
+export type FullscreenHoverTarget =
+	| { kind: "button" }
+	| { kind: "group"; component: ToolGroupComponent }
+	| { kind: "thinking"; component: ThinkingPreviewBlock }
+	| { kind: "message"; component: any }
+	| { kind: "assistant"; component: any }
+	| {
+			kind: "tool";
+			component: any;
+			view: ExpandedToolIoView | null;
+			section: ToolIoSection | null;
+	  };
+
+/** Trigger re-render only when hover state changes (motion events are dense; skip unchanged states). */
+export function applyFullscreenHover(tui: any, target: FullscreenHoverTarget | null): void {
+	let changed = false;
+	const nextCallId =
+		target?.kind === "tool" && !target.component.expanded
+			? (target.component.toolCallId ?? null)
+			: null;
+	if (nextCallId !== sharedToolHoverState().toolCallId) {
+		setHoveredToolCallId(nextCallId);
+		changed = true;
+	}
+	const nextGroup = target?.kind === "group" ? target.component : null;
+	if (setHoveredToolGroup(nextGroup)) changed = true;
+	const nextThinking = target?.kind === "thinking" ? target.component : null;
+	if (setHoveredThinking(nextThinking)) changed = true;
+	const nextMessage = target?.kind === "message" ? target.component : null;
+	if (setHoveredMessageDisplay(nextMessage)) changed = true;
+	const nextAssistant = target?.kind === "assistant" ? target.component : null;
+	if (setHoveredCompactAssistant(nextAssistant)) changed = true;
+	const nextView = target?.kind === "tool" ? target.view : null;
+	const nextSection = target?.kind === "tool" ? target.section : null;
+	if (setHoveredToolIo(nextView, nextSection)) changed = true;
+	const nextButton = target?.kind === "button";
+	if (setScrollButtonHovered(nextButton)) changed = true;
+	if (changed) tui.requestRender?.();
+}
