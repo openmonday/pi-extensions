@@ -2,23 +2,21 @@
  * tools.ts — the subagent, get_subagent_result and steer_subagent tools.
  */
 
-import type { AgentToolResult, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import type { AgentToolResult, ExtensionToolContext, Theme } from "@earendil-works/pi-coding-agent";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { createChildSession } from "#src/child-session";
-import { formatReport, progressLine } from "#src/format";
+import { type AgentDetails, agentDetails, formatReport, summaryLine } from "#src/format";
 import type { SubagentManager } from "#src/manager";
 import { isThinkingLevel, resolveModel, THINKING_LEVELS } from "#src/model";
 import type { SessionFactory, Subagent } from "#src/subagent";
 
-export interface Details {
-  line?: string;
-}
+export type Details = Partial<AgentDetails>;
 
-const text = (msg: string, line?: string): AgentToolResult<Details> => ({
+const text = (msg: string, details: Details = {}): AgentToolResult<Details> => ({
   content: [{ type: "text", text: msg }],
-  details: { line },
+  details,
 });
 
 /** Seam for tests: how a child session is created from the calling context. */
@@ -35,7 +33,7 @@ async function runForeground(
   const onAbort = () => agent.abort();
   if (signal?.aborted) agent.abort();
   signal?.addEventListener("abort", onAbort, { once: true });
-  const update = () => onUpdate?.(text(`Running…`, progressLine(agent)));
+  const update = () => onUpdate?.(text("Running…", agentDetails(agent)));
   const unsubscribe = agent.onChange(update);
   update();
   try {
@@ -45,14 +43,21 @@ async function runForeground(
     signal?.removeEventListener("abort", onAbort);
   }
   agent.delivered = true;
-  return text(formatReport(agent), progressLine(agent));
+  return text(formatReport(agent), agentDetails(agent));
 }
 
-function renderResult(result: AgentToolResult<unknown>, expanded: boolean) {
+const RESULT_GUTTER = "  ⎿  ";
+
+/** Claude Code style: `  ⎿  Done (3 tool uses · 12s)`; expanded adds the report below. */
+function renderResult(result: AgentToolResult<unknown>, expanded: boolean, theme: Theme) {
   const body = result.content[0]?.type === "text" ? result.content[0].text : "";
-  const line = (result.details as Details | undefined)?.line;
-  if (!line) return new Text(body, 0, 0);
-  return new Text(expanded ? `${line}\n\n${body}` : line, 0, 0);
+  const d = result.details as Details | undefined;
+  if (!d?.status) return new Text(`${theme.fg("dim", RESULT_GUTTER)}${body}`, 0, 0);
+  const color = d.status === "error" ? "error" : d.status === "stopped" ? "warning" : "muted";
+  const head = theme.fg("dim", RESULT_GUTTER) + theme.fg(color, summaryLine(d as AgentDetails));
+  if (!expanded || d.status === "running") return new Text(head, 0, 0);
+  const indented = body.split("\n").map((l) => `     ${l}`).join("\n");
+  return new Text(`${head}\n${indented}`, 0, 0);
 }
 
 export function createSubagentTool(manager: SubagentManager, factory: ChildSessionFactory = defaultFactory) {
@@ -83,12 +88,13 @@ export function createSubagentTool(manager: SubagentManager, factory: ChildSessi
     }),
 
     renderCall(args, theme) {
-      const bg = args.run_in_background ? theme.fg("muted", " (background)") : "";
-      return new Text(`${theme.fg("toolTitle", theme.bold("Subagent"))} ${theme.fg("muted", args.description ?? "")}${bg}`, 0, 0);
+      const label = args.resume ? `resume ${args.resume}` : (args.description ?? "");
+      const bg = args.run_in_background ? theme.fg("dim", " · background") : "";
+      return new Text(`${theme.bold("Subagent")}${theme.fg("muted", `(${label})`)}${bg}`, 0, 0);
     },
 
-    renderResult(result, { expanded }) {
-      return renderResult(result, expanded);
+    renderResult(result, { expanded }, theme) {
+      return renderResult(result, expanded, theme);
     },
 
     async execute(_toolCallId, params, signal, onUpdate, ctx) {
@@ -124,7 +130,7 @@ export function createSubagentTool(manager: SubagentManager, factory: ChildSessi
         return text(
           `Subagent ${agent.id} started in the background (${agent.description}). ` +
             "You will be notified when it finishes; get_subagent_result checks on it.",
-          progressLine(agent),
+          agentDetails(agent, true),
         );
       }
       return runForeground(agent, signal, onUpdate);
@@ -146,8 +152,12 @@ export function createGetResultTool(manager: SubagentManager) {
       ),
     }),
 
-    renderResult(result, { expanded }) {
-      return renderResult(result, expanded);
+    renderCall(args, theme) {
+      return new Text(`${theme.bold("Subagent result")}${theme.fg("muted", `(${args.id ?? ""})`)}`, 0, 0);
+    },
+
+    renderResult(result, { expanded }, theme) {
+      return renderResult(result, expanded, theme);
     },
 
     async execute(_toolCallId, params, signal) {
@@ -157,7 +167,7 @@ export function createGetResultTool(manager: SubagentManager) {
         await waitFor(agent.done, (params.timeout_seconds ?? 300) * 1000, signal);
       }
       if (!agent.isRunning) agent.delivered = true;
-      return text(formatReport(agent), progressLine(agent));
+      return text(formatReport(agent), agentDetails(agent));
     },
   });
 }

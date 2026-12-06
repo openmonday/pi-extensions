@@ -7,7 +7,7 @@
  * dropped instead of being delivered twice.
  */
 
-import { formatReport } from "#src/format";
+import { agentDetails, formatReport } from "#src/format";
 import type { Subagent } from "#src/subagent";
 
 export type SendMessage = (
@@ -55,7 +55,11 @@ export class CompletionNotifier {
         customType: NOTIFICATION_TYPE,
         content: `<subagent-notification>\n${formatReport(agent)}\n</subagent-notification>`,
         display: true,
-        details: { id: agent.id, description: agent.description, status: agent.status },
+        details: {
+          ...agentDetails(agent),
+          id: agent.id,
+          resultPreview: agent.result.slice(0, 2000),
+        },
       },
       { triggerTurn: true, deliverAs: "followUp" },
     );

@@ -6,7 +6,7 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
-import { progressLine } from "#src/format";
+import { type AgentDetails, progressLine, summaryLine } from "#src/format";
 import { SubagentManager } from "#src/manager";
 import { CompletionNotifier, NOTIFICATION_TYPE } from "#src/notifier";
 import { createGetResultTool, createSteerTool, createSubagentTool } from "#src/tools";
@@ -31,10 +31,14 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool(createSteerTool(manager));
 
   pi.registerMessageRenderer(NOTIFICATION_TYPE, (message, { expanded }, theme) => {
-    const details = message.details as { id: string; description: string; status: string } | undefined;
-    const body = typeof message.content === "string" ? message.content : "";
-    const head = theme.fg("accent", `Subagent ${details?.id ?? ""} ${details?.status ?? "finished"}: ${details?.description ?? ""}`);
-    return new Text(expanded ? `${head}\n${body}` : head, 0, 0);
+    const d = message.details as (AgentDetails & { id: string; resultPreview?: string }) | undefined;
+    const ok = d?.status === "completed";
+    const dot = theme.fg(ok ? "success" : d?.status === "stopped" ? "warning" : "error", "●");
+    const head = `${dot} ${theme.bold("Subagent")}${theme.fg("muted", `(${d?.description ?? ""})`)} ${theme.fg("dim", d?.id ?? "")}`;
+    const summary = d?.status ? summaryLine(d) : "finished";
+    let out = `${head}\n${theme.fg("dim", "  ⎿  ")}${theme.fg("muted", summary)}`;
+    if (expanded && d?.resultPreview) out += `\n${d.resultPreview.split("\n").map((l) => `     ${l}`).join("\n")}`;
+    return new Text(out, 0, 0);
   });
 
   pi.on("agent_start", () => notifier.parentStarted());

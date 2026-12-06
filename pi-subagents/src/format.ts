@@ -26,6 +26,53 @@ export function formatReport(agent: Subagent): string {
   return parts.join("\n\n");
 }
 
+/**
+ * Structured progress for renderers (pi-ui reads these fields directly).
+ * Our `aborted` is a user stop, which pi-ui calls `stopped`.
+ */
+export interface AgentDetails {
+  line: string;
+  agentId: string;
+  description: string;
+  status: "running" | "background" | "completed" | "stopped" | "error";
+  toolUses: number;
+  durationMs: number;
+  activity?: string;
+  error?: string;
+}
+
+export function agentDetails(agent: Subagent, launchedInBackground = false): AgentDetails {
+  const status =
+    launchedInBackground && agent.isRunning ? "background" : agent.status === "aborted" ? "stopped" : agent.status;
+  return {
+    line: progressLine(agent),
+    agentId: agent.id,
+    description: agent.description,
+    status,
+    toolUses: agent.toolUses,
+    durationMs: (agent.completedAt ?? Date.now()) - agent.startedAt,
+    activity: agent.activity,
+    error: agent.error,
+  };
+}
+
+/** Claude-style result summary: `Done (3 tool uses · 12s)`, `Read… (2 tool uses · 4s)`. */
+export function summaryLine(d: Pick<AgentDetails, "status" | "toolUses" | "durationMs" | "activity" | "error">): string {
+  const stats = `${d.toolUses} tool use${d.toolUses === 1 ? "" : "s"} · ${formatDuration(d.durationMs)}`;
+  switch (d.status) {
+    case "running":
+      return `${d.activity ? `${d.activity}…` : "Working…"} (${stats})`;
+    case "background":
+      return "Running in background";
+    case "completed":
+      return `Done (${stats})`;
+    case "stopped":
+      return `Stopped (${stats})`;
+    default:
+      return `Error: ${d.error ?? "failed"} (${stats})`;
+  }
+}
+
 /** One compact progress line for the widget / partial tool result. */
 export function progressLine(agent: Subagent): string {
   const icon = { running: "⋯", completed: "✓", aborted: "■", error: "✗" }[agent.status];

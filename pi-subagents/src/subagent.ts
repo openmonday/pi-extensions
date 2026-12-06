@@ -89,6 +89,10 @@ export class Subagent {
 
   private async execute(prompt: string): Promise<void> {
     let unsubscribe: (() => void) | undefined;
+    // Elapsed time is derived on render, so tick while running; otherwise the
+    // runtime only refreshes when the child happens to start or finish a tool.
+    const ticker = setInterval(() => this.changed(), 1000);
+    ticker.unref?.();
     try {
       this.sessionPromise ??= this.init.createSession({
         model: this.init.model,
@@ -118,6 +122,7 @@ export class Subagent {
       this.status = this.abortRequested ? "aborted" : "error";
       this.error = err instanceof Error ? err.message : String(err);
     } finally {
+      clearInterval(ticker);
       unsubscribe?.();
       this.activity = undefined;
       this.completedAt = Date.now();
