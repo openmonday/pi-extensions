@@ -44,6 +44,19 @@ export function transConfigDirectory(): string {
   return existsSync(join(legacy, "settings.json")) && !existsSync(join(unified, "settings.json")) ? legacy : unified;
 }
 
+const WRAPPED_EDITOR_FACTORY = Symbol.for("pi:wrapped-editor-factory");
+
+function containsEditorFactory(current: unknown, target: unknown): boolean {
+  const seen = new Set<unknown>();
+  let cursor = current;
+  while (cursor && !seen.has(cursor)) {
+    if (cursor === target) return true;
+    seen.add(cursor);
+    cursor = (cursor as Record<symbol, unknown>)[WRAPPED_EDITOR_FACTORY];
+  }
+  return false;
+}
+
 export function createTrans(pi: ExtensionAPI, options: { directory?: string; translate?: Translate; readClipboard?: () => Promise<string>; selectionDisplay?: "native" | "terminal"; panel?: PanelPresenter } = {}) {
   // Outside the package checkout: pi runs `git clean -fdx` when updating git packages.
   const directory = options.directory ?? transConfigDirectory();
@@ -102,7 +115,7 @@ export function createTrans(pi: ExtensionAPI, options: { directory?: string; tra
     ].filter(Boolean).join(" · ") || undefined;
   }
   function updateProgress() {
-    if (editor && context?.ui.getEditorComponent() !== editorFactory) {
+    if (editor && !containsEditorFactory(context?.ui.getEditorComponent(), editorFactory)) {
       editor.dispose();
       editor = undefined;
     }
