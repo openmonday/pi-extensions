@@ -7,6 +7,7 @@
 
 import type { Model } from "@earendil-works/pi-ai";
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import { formatInheritedPrompt } from "#src/child-session";
 import type { ThinkingLevel } from "#src/model";
 
 export type SubagentStatus = "running" | "completed" | "aborted" | "error";
@@ -47,6 +48,7 @@ export class Subagent {
 
   private session: AgentSession | undefined;
   private sessionPromise: Promise<AgentSession> | undefined;
+  private hasPrompted = false;
   private abortRequested = false;
   private listeners = new Set<() => void>();
 
@@ -106,7 +108,9 @@ export class Subagent {
         this.status = "aborted";
         return;
       }
-      await session.prompt(prompt);
+      const effectivePrompt = this.init.inheritContext && !this.hasPrompted ? formatInheritedPrompt(prompt) : prompt;
+      this.hasPrompted = true;
+      await session.prompt(effectivePrompt);
       const last = [...session.messages].reverse().find((m) => m.role === "assistant");
       this.result = session.getLastAssistantText()?.trim() ?? "";
       if (this.abortRequested || (last?.role === "assistant" && last.stopReason === "aborted")) {

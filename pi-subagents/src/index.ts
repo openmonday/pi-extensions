@@ -6,6 +6,7 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
+import { createChildSession } from "#src/child-session";
 import { type AgentDetails, progressLine, summaryLine } from "#src/format";
 import { SubagentManager } from "#src/manager";
 import { CompletionNotifier, NOTIFICATION_TYPE } from "#src/notifier";
@@ -26,7 +27,7 @@ export default function (pi: ExtensionAPI) {
 
   const manager = new SubagentManager(refreshWidget, (agent) => notifier.onFinished(agent));
 
-  pi.registerTool(createSubagentTool(manager));
+  pi.registerTool(createSubagentTool(manager, (ctx) => (opts) => createChildSession(ctx, opts, pi.getActiveTools())));
   pi.registerTool(createGetResultTool(manager));
   pi.registerTool(createSteerTool(manager));
 
