@@ -1,17 +1,19 @@
+import { spawnSync } from "node:child_process";
 import { completeSimple } from "@earendil-works/pi-ai/compat";
 import {
 	buildSessionContext,
 	convertToLlm,
 	type ExtensionAPI,
 	type ExtensionContext,
+	getMarkdownTheme,
 	type Theme,
 } from "@earendil-works/pi-coding-agent";
-import { matchesKey, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { Markdown, matchesKey, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { buildBtwTools, buildBtwUserMessage, closePendingToolCalls } from "./context.ts";
 
 const BTW_HISTORY_ENTRY_TYPE = "btw-history";
-const MAX_PANEL_HISTORY_ITEMS = 5;
 const MAX_PANEL_BODY_LINES = 18;
+const COPY_FEEDBACK_MS = 1500;
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
 
 type BtwRecord = {
@@ -146,13 +148,41 @@ async function askSideQuestion(
 	};
 }
 
-function indentWrapped(text: string, width: number): string[] {
-	const innerWidth = Math.max(20, width - 4);
-	return wrapTextWithAnsi(text, innerWidth).map((line) => `    ${line}`);
+function copyToClipboard(text: string): boolean {
+	const candidates: Array<[string, string[]]> =
+		process.platform === "darwin"
+			? [["pbcopy", []]]
+			: process.platform === "win32"
+				? [["clip", []]]
+				: [
+						["wl-copy", []],
+						["xclip", ["-selection", "clipboard"]],
+						["xsel", ["--clipboard", "--input"]],
+					];
+
+	for (const [cmd, args] of candidates) {
+		const result = spawnSync(cmd, args, {
+			input: text,
+			encoding: "utf8",
+			stdio: ["pipe", "ignore", "ignore"],
+		});
+		if (!result.error && result.status === 0) return true;
+	}
+	return false;
+}
+
+function indentWrapped(text: string, width: number, indent = "    "): string[] {
+	const innerWidth = Math.max(20, width - indent.length);
+	return wrapTextWithAnsi(text, innerWidth).map((line) => `${indent}${line}`);
 }
 
 class BtwPanel {
 	private scrollOffset = 0;
+	private lastItemId?: number;
+	private markdown?: Markdown;
+	private markdownText?: string;
+	private copyFeedback?: "copied" | "failed";
+	private copyFeedbackTimer?: ReturnType<typeof setTimeout>;
 
 	constructor(
 		private readonly runtime: BtwRuntime,
@@ -160,8 +190,35 @@ class BtwPanel {
 		private readonly done: () => void,
 	) {}
 
+	private getLatestItem(): BtwItem | undefined {
+		return this.runtime.items[0];
+	}
+
+	private setCopyFeedback(status: "copied" | "failed"): void {
+		this.copyFeedback = status;
+		if (this.copyFeedbackTimer) clearTimeout(this.copyFeedbackTimer);
+		this.copyFeedbackTimer = setTimeout(() => {
+			this.copyFeedback = undefined;
+			this.copyFeedbackTimer = undefined;
+			this.runtime.requestRender?.();
+		}, COPY_FEEDBACK_MS);
+		this.runtime.requestRender?.();
+	}
+
+	private renderAnswerMarkdown(text: string, width: number): string[] {
+		if (!this.markdown) {
+			this.markdown = new Markdown(text, 0, 0, getMarkdownTheme());
+			this.markdownText = text;
+		} else if (this.markdownText !== text) {
+			this.markdown.setText(text);
+			this.markdownText = text;
+		}
+		const innerWidth = Math.max(20, width - 4);
+		return this.markdown.render(innerWidth).map((line) => (line.length > 0 ? `    ${line}` : ""));
+	}
+
 	handleInput(data: string): void {
-		if (matchesKey(data, "escape") || matchesKey(data, "enter")) {
+		if (matchesKey(data, "escape")) {
 			this.done();
 			return;
 		}
@@ -175,39 +232,37 @@ class BtwPanel {
 			this.runtime.requestRender?.();
 			return;
 		}
-		if (data === "x") {
-			this.runtime.items = [];
-			this.scrollOffset = 0;
-			this.runtime.requestRender?.();
+		if (data === "c") {
+			const latest = this.getLatestItem();
+			const copyText = latest?.state === "answer" ? latest.answer : latest?.state === "error" ? latest.error : undefined;
+			if (!copyText) return;
+			this.setCopyFeedback(copyToClipboard(copyText) ? "copied" : "failed");
 		}
 	}
 
 	render(width: number): string[] {
-		if (this.runtime.items.length === 0) {
-			return [this.theme.fg("dim", "No /btw history."), this.theme.fg("dim", "Esc to close")].map((line) =>
-				truncateToWidth(line, width, "...", true),
-			);
+		const divider = this.theme.fg("accent", "─".repeat(Math.max(1, width)));
+		const latest = this.getLatestItem();
+		if (!latest) {
+			return [
+				divider,
+				"",
+				`  ${this.theme.fg("dim", "No /btw history.")}`,
+				"",
+				`  ${this.theme.fg("dim", "Esc close")}`,
+			].map((line) => truncateToWidth(line, width, "...", true));
 		}
 
-		const innerWidth = Math.max(24, width);
-		const latest = this.runtime.items[0]!;
-		const lines: string[] = [];
-
-		let header = this.theme.fg("accent", "/btw");
-		if (latest.state === "answer" && latest.cacheRead !== undefined) {
-			header += this.theme.fg(
-				"dim",
-				`  (cache read: ${latest.cacheRead.toLocaleString()} · input: ${(latest.inputTokens ?? 0).toLocaleString()})`,
-			);
-		}
-		lines.push(header);
-		lines.push("");
-
-		for (const item of this.runtime.items.slice(0, MAX_PANEL_HISTORY_ITEMS).reverse()) {
-			const color = item.id === latest.id ? "accent" : "dim";
-			lines.push(...wrapTextWithAnsi(`  ${this.theme.fg(color, `/btw ${item.question}`)}`, innerWidth));
+		if (this.lastItemId !== latest.id) {
+			this.lastItemId = latest.id;
+			this.scrollOffset = 0;
+			this.copyFeedback = undefined;
 		}
 
+		const lines: string[] = [divider, ""];
+
+		const questionHeader = `${this.theme.fg("accent", "/btw")} ${this.theme.fg("muted", latest.question)}`;
+		lines.push(...indentWrapped(questionHeader, width, "  "));
 		lines.push("");
 
 		let bodyLines: string[];
@@ -215,27 +270,42 @@ class BtwPanel {
 			const frame = SPINNER_FRAMES[this.runtime.spinnerFrame] ?? SPINNER_FRAMES[0];
 			bodyLines = [this.theme.fg("warning", `    ${frame} Answering…`)];
 		} else if (latest.state === "error") {
-			bodyLines = indentWrapped(this.theme.fg("error", latest.error ?? "Unknown error"), innerWidth);
+			bodyLines = indentWrapped(this.theme.fg("error", latest.error ?? "Unknown error"), width);
 		} else {
-			bodyLines = indentWrapped(latest.answer ?? "No response received.", innerWidth);
+			bodyLines = this.renderAnswerMarkdown(latest.answer ?? "No response received.", width);
 		}
 
 		const maxOffset = Math.max(0, bodyLines.length - MAX_PANEL_BODY_LINES);
 		this.scrollOffset = Math.min(this.scrollOffset, maxOffset);
 		lines.push(...bodyLines.slice(this.scrollOffset, this.scrollOffset + MAX_PANEL_BODY_LINES));
 
-		if (bodyLines.length > MAX_PANEL_BODY_LINES) {
-			lines.push(
-				this.theme.fg("dim", `    ... ${bodyLines.length - this.scrollOffset - MAX_PANEL_BODY_LINES} more line(s)`),
-			);
+		const remaining = bodyLines.length - this.scrollOffset - MAX_PANEL_BODY_LINES;
+		if (remaining > 0) {
+			lines.push(this.theme.fg("dim", `    … ${remaining} more line(s)`));
 		}
 
 		lines.push("");
-		lines.push(this.theme.fg("dim", "↑/↓ scroll · x clear · Enter/Esc close"));
+		let footer = `  ${this.theme.fg("dim", "↑/↓ scroll · c copy · Esc close")}`;
+		if (this.copyFeedback === "copied") {
+			footer += this.theme.fg("success", "  Copied");
+		} else if (this.copyFeedback === "failed") {
+			footer += this.theme.fg("error", "  Copy failed");
+		}
+		lines.push(footer);
+
 		return lines.map((line) => truncateToWidth(line, width, "...", true));
 	}
 
-	invalidate(): void {}
+	invalidate(): void {
+		this.markdown?.invalidate();
+	}
+
+	dispose(): void {
+		if (this.copyFeedbackTimer) {
+			clearTimeout(this.copyFeedbackTimer);
+			this.copyFeedbackTimer = undefined;
+		}
+	}
 }
 
 function ensureSpinner(runtime: BtwRuntime): void {
@@ -258,14 +328,11 @@ function openPanel(runtime: BtwRuntime, ctx: ExtensionContext): void {
 	}
 	runtime.panelOpen = true;
 	void ctx.ui
-		.custom<void>(
-			(tui, theme, _kb, done) => {
-				runtime.requestRender = () => tui.requestRender();
-				runtime.closePanel = () => done();
-				return new BtwPanel(runtime, theme, () => done());
-			},
-			{ overlay: true },
-		)
+		.custom<void>((tui, theme, _kb, done) => {
+			runtime.requestRender = () => tui.requestRender();
+			runtime.closePanel = () => done();
+			return new BtwPanel(runtime, theme, () => done());
+		})
 		.finally(() => {
 			runtime.panelOpen = false;
 			runtime.requestRender = undefined;
