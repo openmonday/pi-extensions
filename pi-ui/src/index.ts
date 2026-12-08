@@ -5,17 +5,16 @@
  *   1. startup header with an animated Braille moon, one design
  *      picked at random per session                           ctx.ui.setHeader
  *   2. `❯ ` prompt prefix with two column hanging indent      ctx.ui.setEditorComponent
- *   3. Claude Code breathing star working indicator           ctx.ui.setWorkingIndicator / setWorkingMessage
- *   4. two line footer (path · branch · model / tokens · context · cost)  ctx.ui.setFooter
- *   5. borderless tool cards + auto-grouped `Multiple Tools`  pi.registerToolRenderer + tool-group
- *   6. minimalist borderless `❯ ` user messages               user-message
- *   7. `/context`                                             pi.registerCommand + ctx.getContextUsage
+ *   3. two line footer (path · branch · model / tokens · context · cost)  ctx.ui.setFooter
+ *   4. borderless tool cards + auto-grouped `Multiple Tools`  pi.registerToolRenderer + tool-group
+ *   5. minimalist borderless `❯ ` user messages               user-message
+ *   6. `/context`                                             pi.registerCommand + ctx.getContextUsage
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { config, loadOptions, setOptions, type Options } from "./config.ts";
 import contextCommand from "./context.ts";
-import { installWorkingIndicator, installPromptEditor } from "./editor.ts";
+import { installPromptEditor } from "./editor.ts";
 import { createFooterComponent } from "./footer.ts";
 import { createHeaderComponent } from "./header.ts";
 import { installToolGrouping, type ToolGroupingHooks } from "./tool-group.ts";
@@ -48,8 +47,6 @@ export default function piUi(pi: ExtensionAPI, overrides?: Partial<Options>): vo
 		if (config.footer) {
 			ctx.ui.setFooter((tui, theme, footerData) => createFooterComponent(ctx, tui, theme, footerData));
 		}
-
-		installWorkingIndicator(ctx, config.animations);
 
 		toolGrouping ??= installToolGrouping(() => config.toolCards && config.toolGrouping);
 		toolGrouping.setTheme(ctx.ui.theme);
@@ -105,14 +102,10 @@ export {
 	truncatePathToWidth,
 } from "./tool-format.ts";
 export {
-	WORKING_STAR_GLYPHS,
-	WORKING_STAR_INTERVAL_MS,
 	createEditorFactory,
 	decorateEditor,
 	indentContinuationLine,
-	installWorkingIndicator,
 	prefixPromptLine,
-	workingIndicatorFrames,
 } from "./editor.ts";
 export { HEADER_INTERVAL_MS, createHeaderComponent, headerSceneWidth, renderHeaderLines } from "./header.ts";
 export {

@@ -1,28 +1,22 @@
 /**
- * Prompt layer: `❯ ` prefix with a two column hanging indent, and the Claude Code style
- * working indicator, both installed through public extension APIs.
+ * Prompt layer: `❯ ` prefix with a two column hanging indent, installed through the public
+ * extension API.
  *
  * - `ctx.ui.setEditorComponent()` wraps whatever editor is already installed (pi-trans and
  *   friends), so the factory chain keeps working. The wrapper is tagged with
  *   `Symbol.for("pi:wrapped-editor-factory")` so other extensions can walk the chain.
- * - `ctx.ui.setWorkingIndicator()` / `setWorkingMessage()` drive the streaming state; no custom
- *   spinner renderer, no token smoothing, no rate statistics.
  */
 
 import {
 	CustomEditor,
 	type ExtensionContext,
 	type KeybindingsManager,
-	type Theme,
 } from "@earendil-works/pi-coding-agent";
 import {
-	type Color,
 	type EditorComponent,
 	type EditorTheme,
 	type TUI,
 	type TuiMouseEvent,
-	mixColors,
-	rgbColor,
 } from "@earendil-works/pi-tui";
 
 /** `❯ ` is two columns: glyph plus space. */
@@ -287,62 +281,6 @@ export function removePromptEditor(ctx: ExtensionContext): void {
 	restoreTo = undefined;
 	if (current === undefined) return; // Pi reset the slot itself (/reload, /new).
 	ctx.ui.setEditorComponent(previous);
-}
-
-/** Claude Code's expanding star glyphs; `*` avoids missing-glyph boxes on non-macOS consoles. */
-export const WORKING_STAR_GLYPHS: readonly string[] =
-	process.env.TERM === "xterm-ghostty" || process.platform === "darwin"
-		? ["·", "✢", "✳", "✶", "✻", "✽"]
-		: ["·", "✢", "*", "✶", "✻", "✽"];
-
-export const WORKING_STAR_INTERVAL_MS = 120;
-
-function blendColor(a: Color, b: Color, amount: number): Color {
-	const mixed = mixColors(a, b, amount, "srgb") as { r?: number; g?: number; b?: number };
-	if (typeof mixed.r === "number" && typeof mixed.g === "number" && typeof mixed.b === "number") {
-		return rgbColor(mixed.r, mixed.g, mixed.b);
-	}
-	return amount < 0.5 ? a : b;
-}
-
-/** Paint one stage (`0..5`) of the breathing star from dim pinpoint to radiant bloom. */
-function styleStarStage(glyph: string, stage: number, total: number, theme: Theme): string {
-	const t = total <= 1 ? 1 : stage / (total - 1);
-	const colors = (theme as { colors?: Theme["colors"] }).colors;
-	if (colors?.dim && colors?.accent && colors?.text && typeof theme.style === "function") {
-		// Inhale from soft dim-accent toward bright accent and a subtle peak highlight toward text.
-		const fg =
-			t < 0.7
-				? blendColor(colors.dim, colors.accent, 0.35 + (t / 0.7) * 0.65)
-				: blendColor(colors.accent, colors.text, ((t - 0.7) / 0.3) * 0.28);
-		return theme.style(glyph, { fg });
-	}
-	if (t < 0.25) return theme.fg("dim", glyph);
-	if (t < 0.55) return theme.fg("muted", glyph);
-	return theme.fg("accent", glyph);
-}
-
-/** Build the symmetric ping-pong frames (`· ✢ ✳ ✶ ✻ ✽ ✽ ✻ ✶ ✳ ✢ ·`) for Claude's breathing star. */
-export function workingIndicatorFrames(theme: Theme, animate = true): string[] {
-	const peak = WORKING_STAR_GLYPHS[WORKING_STAR_GLYPHS.length - 1]!;
-	if (!animate) return [theme.fg("accent", peak)];
-	const inhale = WORKING_STAR_GLYPHS.map((glyph, index) =>
-		styleStarStage(glyph, index, WORKING_STAR_GLYPHS.length, theme),
-	);
-	return [...inhale, ...[...inhale].reverse()];
-}
-
-/** Claude Code style working indicator: breathing star (`· ✢ ✳ ✶ ✻ ✽`), or static `✽` when animations are off. */
-export function installWorkingIndicator(ctx: ExtensionContext, animate = true): void {
-	const ui = ctx?.ui;
-	if (!ui) return;
-	const frames = workingIndicatorFrames(ui.theme, animate);
-	ui.setWorkingIndicator(
-		animate
-			? { frames, intervalMs: WORKING_STAR_INTERVAL_MS }
-			: { frames },
-	);
-	ui.setWorkingMessage("Working");
 }
 
 export { WRAPPED_EDITOR_FACTORY };

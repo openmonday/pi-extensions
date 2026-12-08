@@ -19,8 +19,6 @@ import piUi, {
 	MASCOT_ROW_COUNT,
 	MASCOT_WIDTH,
 	ToolGroupComponent,
-	WORKING_STAR_GLYPHS,
-	WORKING_STAR_INTERVAL_MS,
 	collectContextParts,
 	computeInlineSpans,
 	config,
@@ -45,7 +43,6 @@ import piUi, {
 	indentContinuationLine,
 	installToolGrouping,
 	installUserMessageStyle,
-	installWorkingIndicator,
 	mascotDesignName,
 	mascotFrame,
 	mascotFrameCount,
@@ -59,7 +56,6 @@ import piUi, {
 	summarizeDiff,
 	summarizeUsage,
 	truncatePathToWidth,
-	workingIndicatorFrames,
 } from "../src/index.ts";
 
 /** Theme stub: keeps text readable while still proving color helpers were used. */
@@ -454,36 +450,6 @@ test("editor factory tags the wrapped factory for pi-trans and preserves the cha
 	decorateEditor(once);
 	const out = (once as unknown as { render: (w: number) => string[] }).render(20);
 	assert.deepEqual(out, ["a", "❯ text", "b"]);
-});
-
-test("working indicator uses Claude's breathing star frames", () => {
-	const theme = themeSpy();
-	const animated = workingIndicatorFrames(theme as never, true);
-	const expectedGlyphs = [...WORKING_STAR_GLYPHS, ...[...WORKING_STAR_GLYPHS].reverse()];
-	assert.deepEqual(animated.map(plain), expectedGlyphs);
-
-	const staticFrames = workingIndicatorFrames(theme as never, false);
-	assert.deepEqual(staticFrames.map(plain), ["✽"]);
-
-	let installedIndicator: { frames?: string[]; intervalMs?: number } | undefined;
-	let installedMessage: string | undefined;
-	installWorkingIndicator(
-		{
-			ui: {
-				theme,
-				setWorkingIndicator(options: { frames?: string[]; intervalMs?: number }) {
-					installedIndicator = options;
-				},
-				setWorkingMessage(message: string) {
-					installedMessage = message;
-				},
-			},
-		} as never,
-		true,
-	);
-	assert.equal(installedIndicator?.frames?.length, expectedGlyphs.length);
-	assert.equal(installedIndicator?.intervalMs, WORKING_STAR_INTERVAL_MS);
-	assert.equal(installedMessage, "Working");
 });
 
 test("parseDiff handles Pi's numbered rows, hunks, omissions, inline spans, and light/dark palettes", () => {
