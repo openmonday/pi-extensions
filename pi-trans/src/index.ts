@@ -44,7 +44,13 @@ export function transConfigDirectory(): string {
   return existsSync(join(legacy, "settings.json")) && !existsSync(join(unified, "settings.json")) ? legacy : unified;
 }
 
+const WITH_BASE = Symbol.for("pi-ui:with-base-editor");
 const WRAPPED_EDITOR_FACTORY = Symbol.for("pi:wrapped-editor-factory");
+
+type PromptFactory = TransEditorFactory & {
+  [WRAPPED_EDITOR_FACTORY]?: TransEditorFactory;
+  [WITH_BASE]?: (base?: TransEditorFactory) => TransEditorFactory;
+};
 
 function containsEditorFactory(current: unknown, target: unknown): boolean {
   const seen = new Set<unknown>();
@@ -123,9 +129,14 @@ export function createTrans(pi: ExtensionAPI, options: { directory?: string; tra
   }
   function installEditor(ctx: ExtensionContext) {
     if (typeof ctx.ui.getEditorComponent !== "function" || typeof ctx.ui.setEditorComponent !== "function") return;
-    if (ctx.ui.getEditorComponent()) return;
+    // If pi-ui loaded first, supply its empty prompt wrapper with our editor.
+    // Other editors (including a prompt around another editor) keep ownership.
+    const current = ctx.ui.getEditorComponent() as PromptFactory | undefined;
+    const wrap = current?.[WITH_BASE];
+    if (current && (!wrap || current[WRAPPED_EDITOR_FACTORY])) return;
     editorFactory = (tui, theme, keybindings) => {
       const view = new TranslationEditor(tui, theme, keybindings);
+      editor?.dispose();
       editor = view;
       // Enter translates the draft and sends it, byte-identical to Alt+S plus submit.
       view.interceptSubmit = draft => {
@@ -149,15 +160,22 @@ export function createTrans(pi: ExtensionAPI, options: { directory?: string; tra
       view.setTranslation(progressMessage());
       return view;
     };
-    try { ctx.ui.setEditorComponent(editorFactory); }
-    catch (error) {
+    try {
+      ctx.ui.setEditorComponent(wrap ? wrap(editorFactory) : editorFactory);
+    } catch (error) {
       editorFactory = undefined;
       editor = undefined;
       ctx.ui.notify(`trans editor: ${error instanceof Error ? error.message : String(error)}`, "warning");
     }
   }
   function restoreEditor() {
-    if (editorFactory && typeof context?.ui.getEditorComponent === "function" && context.ui.getEditorComponent() === editorFactory) context.ui.setEditorComponent(undefined);
+    if (editorFactory && context) {
+      const current = context.ui.getEditorComponent?.() as PromptFactory | undefined;
+      if (current === editorFactory) context.ui.setEditorComponent(undefined);
+      else if (current?.[WITH_BASE] && current[WRAPPED_EDITOR_FACTORY] === editorFactory) {
+        context.ui.setEditorComponent(current[WITH_BASE]());
+      }
+    }
     editor?.dispose();
     editor = undefined;
     editorFactory = undefined;

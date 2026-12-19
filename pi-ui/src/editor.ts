@@ -16,7 +16,7 @@ import {
 	type EditorComponent,
 	type EditorTheme,
 	type TUI,
-	type TuiMouseEvent,
+	visibleWidth,
 } from "@earendil-works/pi-tui";
 
 /** `❯ ` is two columns: glyph plus space. */
@@ -133,115 +133,39 @@ export function indentContinuationLine(line: string): string {
 	return applyLinePrefix(line, " ".repeat(PROMPT_COLUMNS));
 }
 
-const ANSI_ESCAPE = /\u001b(?:\[[0-9;?]*[ -/]*[@-~]|][^\u0007\u001b]*(?:\u0007|\u001b\\)|_[^\u0007\u001b]*(?:\u0007|\u001b\\))/g;
-
-/** Strip terminal escape sequences to inspect structural border rows. */
-function stripEscapes(text: string): string {
-	return text.replace(ANSI_ESCAPE, "");
-}
-
-/**
- * True when `line` is the editor's bottom horizontal rule (plain rule, scroll indicator rule, or
- * box-drawn bottom border). Autocomplete rows rendered by Pi's `Editor` sit *below* this row.
- */
-function isBottomBorder(line: string, width: number): boolean {
-	const plain = stripEscapes(line);
-	if (plain.length === width && /^─+$/.test(plain)) return true;
-	if (/^─+\s+↓\s+\d+\s+more\s*─*$/.test(plain) || /^─── ↓ \d+ more/.test(plain)) return true;
-	if (/^[╰└]─+[╯┘]$/.test(plain)) return true;
-	return false;
-}
-
-/**
- * Locate the last editor content row. When Pi's autocomplete popup is visible (e.g. `/` commands),
- * `Editor.render()` appends the suggestion rows *after* the bottom border, so we must stop before
- * the bottom border rather than decorating through `lines.length - 2`.
- */
-function findLastContentIndex(
-	lines: readonly string[],
-	width: number,
-	showingAutocomplete: boolean | undefined,
-): number {
-	if (showingAutocomplete === false) return lines.length - 2;
-	for (let i = lines.length - 1; i >= 2; i--) {
-		if (isBottomBorder(lines[i] ?? "", width)) return i - 1;
-	}
-	return lines.length - 2;
-}
-
-/** Marker so a wrapped editor is decorated exactly once. */
 const DECORATED = Symbol.for("pi-ui:prompt-editor-decorated");
+// Let pi-trans attach/detach its base independently of extension load order.
+const WITH_BASE = Symbol.for("pi-ui:with-base-editor");
 
-type RenderableEditor = EditorComponent & {
-	[DECORATED]?: boolean;
-	isShowingAutocomplete?: () => boolean;
-	getPaddingX?: () => number;
-	paddingX?: number;
-	handleMouse?: (event: TuiMouseEvent) => unknown;
-};
-
-/**
- * Compute how many columns `applyLinePrefix` shifted content text to the right on content rows.
- * When the editor has `paddingX >= 2`, `❯ ` consumes two spaces of left padding and shifts nothing;
- * when `paddingX < 2`, text shifts right by `PROMPT_COLUMNS - paddingX` columns, which `handleMouse`
- * must subtract back so clicks land on the exact character under the cursor.
- */
-function contentShiftColumns(editor: RenderableEditor, width: number): number {
-	const rawPadding = typeof editor.getPaddingX === "function" ? editor.getPaddingX() : (editor.paddingX ?? 0);
-	const maxPadding = Math.max(0, Math.floor((width - 1) / 2));
-	const effectivePadding = Math.max(0, Math.min(rawPadding, maxPadding));
-	return Math.max(0, PROMPT_COLUMNS - effectivePadding);
-}
-
-/**
- * Add the prefix to one editor instance's output. Rows are `border, content…, border[, autocomplete…]`;
- * borders, autocomplete rows, and blank rows (a trailing empty line, an image row) are left alone.
- * Content text itself (including pasted image file paths) is kept 1:1 with the editor buffer so
- * cursor placement and mouse clicks stay accurate.
- */
+/** Reserve the gutter before Pi lays out text, cursor, mouse targets and autocomplete. */
 export function decorateEditor<T extends EditorComponent>(editor: T, enabled = true): T {
-	const target = editor as RenderableEditor;
+	const target = editor as EditorComponent & { [DECORATED]?: boolean; getPaddingX?: () => number };
 	if (!enabled || target[DECORATED] || typeof target.render !== "function") return editor;
 
-	let lastContentRow = 0;
+	const setPadding = target.setPaddingX?.bind(target);
+	if (setPadding && target.getPaddingX) {
+		// Pi reapplies the user's padding after the factory returns and on settings changes.
+		target.setPaddingX = (padding) => setPadding(Math.max(PROMPT_COLUMNS, padding));
+		target.setPaddingX(target.getPaddingX());
+	}
+
 	const original = target.render.bind(target);
 	target.render = (width: number): string[] => {
-		const lines = [...original(width)];
-		if (width < PROMPT_COLUMNS + 1 || lines.length < 3) {
-			lastContentRow = 0;
-			return lines;
-		}
-		try {
-			const showingAutocomplete =
-				typeof target.isShowingAutocomplete === "function" ? target.isShowingAutocomplete() : undefined;
-			const lastContent = findLastContentIndex(lines, width, showingAutocomplete);
-			lastContentRow = lastContent;
-			for (let index = 1; index <= lastContent; index++) {
-				const line = lines[index] ?? "";
-				lines[index] = index === 1 ? prefixPromptLine(line) : indentContinuationLine(line);
-			}
-		} catch {
-			// Decoration is cosmetic: keep the original row when anything goes wrong.
-		}
-		return lines;
+		const lines = original(width);
+		if (width < 2 * PROMPT_COLUMNS + 1 || lines.length < 3) return lines;
+		const first = lines[1]!;
+		// Replace only native padding, never the draft's own leading whitespace. All
+		// continuation rows already align, and the translation border stays untouched.
+		const gutter = Math.max(0, Math.min(target.getPaddingX?.() ?? 0, Math.floor((width - 1) / 2)) - PROMPT_COLUMNS);
+		const prefixed = first.startsWith(" ".repeat(gutter + PROMPT_COLUMNS))
+			? first.slice(0, gutter) + PROMPT_PREFIX + first.slice(gutter + PROMPT_COLUMNS)
+			: prefixPromptLine(first);
+		if (visibleWidth(prefixed) > width) return lines;
+		const result = lines.slice();
+		result[1] = prefixed;
+		return result;
 	};
-
-	if (typeof target.handleMouse === "function") {
-		const originalHandleMouse = target.handleMouse.bind(target);
-		target.handleMouse = (event: TuiMouseEvent) => {
-			const shift = contentShiftColumns(target, event.width);
-			if (shift > 0 && event.y >= 1 && event.y <= lastContentRow) {
-				return originalHandleMouse({ ...event, x: Math.max(0, event.x - shift) });
-			}
-			return originalHandleMouse(event);
-		};
-	}
-
-	try {
-		target[DECORATED] = true;
-	} catch {
-		// Frozen editor: rendering still works, the marker just is not stored.
-	}
+	target[DECORATED] = true;
 	return editor;
 }
 
@@ -253,34 +177,28 @@ export function createEditorFactory(base: EditorFactory | undefined, enabled = t
 			: new CustomEditor(tui, theme, keybindings as never, { embedWorkingStatus: true });
 		return decorateEditor(editor as EditorComponent, enabled) as EditorComponent;
 	};
-	(factory as unknown as Record<symbol, unknown>)[WRAPPED_EDITOR_FACTORY] = base;
-	return factory;
+	return Object.assign(factory, {
+		[WRAPPED_EDITOR_FACTORY]: base,
+		[WITH_BASE]: (next?: EditorFactory) => createEditorFactory(next, enabled),
+	});
 }
 
-let installed: EditorFactory | undefined;
-let restoreTo: EditorFactory | undefined;
+type PromptFactory = EditorFactory & {
+	[WRAPPED_EDITOR_FACTORY]?: EditorFactory;
+	[WITH_BASE]?: (next?: EditorFactory) => EditorFactory;
+};
 
-/** Install (or refresh) the wrapping editor. Idempotent while the slot still holds our factory. */
 export function installPromptEditor(ctx: ExtensionContext, enabled = true): void {
-	if (!ctx?.hasUI || typeof ctx.ui?.setEditorComponent !== "function") return;
-	const current = ctx.ui.getEditorComponent?.();
-	if (installed && current === installed) return;
-	// Pi's slot is a plain replacement, so remember what was there before taking it.
-	restoreTo = current;
-	installed = createEditorFactory(current, enabled);
-	ctx.ui.setEditorComponent(installed);
+	if (!enabled || !ctx?.hasUI || typeof ctx.ui?.setEditorComponent !== "function") return;
+	const current = ctx.ui.getEditorComponent?.() as PromptFactory | undefined;
+	if (!current?.[WITH_BASE]) ctx.ui.setEditorComponent(createEditorFactory(current));
 }
 
 /** Give the slot back, unless another extension has wrapped us in the meantime. */
 export function removePromptEditor(ctx: ExtensionContext): void {
 	if (!ctx?.hasUI || typeof ctx.ui?.setEditorComponent !== "function") return;
-	if (!installed) return;
-	const current = ctx.ui.getEditorComponent?.();
-	installed = undefined;
-	const previous = restoreTo;
-	restoreTo = undefined;
-	if (current === undefined) return; // Pi reset the slot itself (/reload, /new).
-	ctx.ui.setEditorComponent(previous);
+	const current = ctx.ui.getEditorComponent?.() as PromptFactory | undefined;
+	if (current?.[WITH_BASE]) ctx.ui.setEditorComponent(current[WRAPPED_EDITOR_FACTORY]);
 }
 
 export { WRAPPED_EDITOR_FACTORY };

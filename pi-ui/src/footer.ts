@@ -2,18 +2,18 @@
  * Two line footer: where you are, what it costs.
  *
  *   ~/projects/agent/pi-extensions  main              claude-opus-5-5 · medium
- *   ↑187 ↓153k   ▰▰▱▱▱▱▱▱ 29% of 1.0M   $4.00   cache 98%
+ *   ↑187 ↓153k   context 29% · 1.0M   $4.00   cache 98%
  *
  * Design rules (why it is quieter than one row of telemetry):
  * - Group by question, not by data source: identity on line 1, running cost on line 2.
  * - Only the things that change a decision get color: context pressure and cost thresholds.
  * - One format per number: token counts always carry an arrow for direction, cache always reads
- *   as a hit rate, context always reads as `used% of window`.
+ *   as a hit rate, context always reads as `context used% · window`.
  * - Anything at zero is omitted entirely rather than printed as `0.0%` / `W0`.
  */
 
 import type { ExtensionContext, ReadonlyFooterDataProvider, Theme } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { visibleWidth } from "@earendil-works/pi-tui";
 
 export type FooterStats = {
 	/** Tokens sent to the model this session. */
@@ -72,18 +72,12 @@ export function contextColor(ratio: number): "dim" | "accent" | "warning" | "err
 	return "dim";
 }
 
-const BAR_CELLS = 8;
-
-/** Eight cell gauge plus a percentage; the window size is appended once, not per cell. */
+/** Keep the window visible without an empty bar competing with the conversation. */
 export function contextGauge(used: number, window: number, theme: Theme): string {
+	if (!Number.isFinite(window) || window <= 0) return theme.fg("dim", "context ?");
 	const ratio = contextRatio(used, window);
-	if (window <= 0) return theme.fg("dim", "context ?");
-	const filled = Math.round(ratio * BAR_CELLS);
-	const color = contextColor(ratio);
-	const bar = theme.fg(color, "▰".repeat(filled)) + theme.fg("dim", "▱".repeat(BAR_CELLS - filled));
-	const percent = `${Math.round(ratio * 100)}%`;
-	const windowLabel = window >= 1000 ? ` of ${formatTokens(window)}` : "";
-	return `${bar} ${theme.fg(color, percent)}${theme.fg("dim", windowLabel)}`;
+	const percent = theme.fg(contextColor(ratio), `${Math.round(ratio * 100)}%`);
+	return theme.fg("dim", "context ") + percent + theme.fg("dim", ` · ${formatTokens(window)}`);
 }
 
 /** Cache hit rate over all prompt tokens; omitted when caching never kicked in. */
@@ -149,8 +143,7 @@ export function renderIdentityRow(info: FooterInfo, width: number, theme: Theme)
 
 /**
  * Stats row: tokens, context gauge, cost, cache hit rate, extension statuses.
- * Groups drop from least to most important when the terminal is narrow, so the gauge and token
- * counts always survive.
+ * Prefer context pressure and active extension indicators on narrow terminals.
  */
 export function renderStatsRow(info: FooterInfo, stats: FooterStats, width: number, theme: Theme): string {
 	const tokens: string[] = [];
@@ -162,15 +155,23 @@ export function renderStatsRow(info: FooterInfo, stats: FooterStats, width: numb
 	const hit = cacheHitRate(stats);
 	const cache = hit === null ? "" : `${theme.fg("dim", "cache")} ${theme.fg("muted", `${hit}%`)}`;
 
-	const base = [tokenGroup, gauge];
-	const optional = [cost, cache, ...info.statuses];
-	// Add optional groups only while they fit.
-	const fitting: string[] = [];
-	for (const group of optional) {
-		const next = [...base, ...fitting, group];
-		if (visibleWidth(joinGroups(next, "   ", theme)) <= width) fitting.push(group);
+	const groups = [gauge];
+	if (visibleWidth(gauge) > width) {
+		const ratio = contextRatio(stats.contextUsed, stats.contextWindow);
+		const short = stats.contextWindow > 0 ? `${Math.round(ratio * 100)}%` : "?";
+		if (short.length > width) return "";
+		groups[0] = theme.fg(contextColor(ratio), short);
 	}
-	return joinGroups([...base, ...fitting], "   ", theme);
+	// Fit whole groups in priority order; keep token arrows on the left when present.
+	const fits = (group: string) => visibleWidth(joinGroups([...groups, group], "   ", theme)) <= width;
+	for (const status of info.statuses) {
+		if (status && fits(status)) groups.push(status);
+	}
+	if (tokenGroup && fits(tokenGroup)) groups.unshift(tokenGroup);
+	for (const group of [cost, cache]) {
+		if (group && fits(group)) groups.push(group);
+	}
+	return joinGroups(groups, "   ", theme);
 }
 
 /** Both rows, ready for the footer component. */

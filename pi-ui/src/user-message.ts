@@ -1,24 +1,16 @@
-/**
- * Minimalist user messages: brings submitted user input visually in line with
- * assistant output and the `❯ ` prompt editor.
- *
- * Pi's native `UserMessageComponent` renders inside a full-width shaded slab
- * (`userMessageBg` + `paddingY = 1`). Here we remove the background fill and
- * vertical slab padding, keep `userMessageText` and full Markdown rendering,
- * and prepend a subtle `❯ ` with a two-column hanging indent — preserving
- * Pi's OSC 133 prompt zone markers on the first and last lines.
+/** Compact Claude-style user turns: accent prompt on a theme-aware background.
+ * Keep Pi's Markdown transformations and OSC 133 prompt boundaries intact.
  */
 
 import { type Theme, UserMessageComponent } from "@earendil-works/pi-coding-agent";
-import { type Component, Markdown, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { type Component, Markdown, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { PROMPT_COLUMNS, PROMPT_PREFIX } from "./editor.ts";
 
 const OSC133_ZONE_START = "\x1b]133;A\x07";
 const OSC133_ZONE_END = "\x1b]133;B\x07";
 const OSC133_ZONE_FINAL = "\x1b]133;C\x07";
 
 const PATCH_KEY = Symbol.for("pi-ui:user-message-patch");
-const PROMPT_PREFIX = "❯ ";
-const PROMPT_COLUMNS = 2;
 
 const ANSI_STRIP_RE = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))/g;
 
@@ -54,23 +46,28 @@ function hasVisibleText(line: string): boolean {
 	return line.replace(ANSI_STRIP_RE, "").trim().length > 0;
 }
 
+/** Leave room for at least one double-width grapheme, even on narrow screens. */
+function promptWidth(outputPad: number, width: number): number {
+	if (width < PROMPT_COLUMNS + 2) return 0;
+	return Math.min(width - 2, Math.max(0, outputPad) + PROMPT_COLUMNS);
+}
+
 /** Add `outputPad` + `❯ ` on the first non-empty line and a matching 2-column hanging indent below. */
 export function formatUserMessageLines(
 	lines: string[],
 	outputPad: number,
 	width: number,
-	dim: (text: string) => string,
+	accent: (text: string) => string,
 ): string[] {
 	if (lines.length === 0) return lines;
-	const pad = " ".repeat(Math.max(0, outputPad));
-	const continuation = `${pad}${" ".repeat(PROMPT_COLUMNS)}`;
-	const firstContent = lines.findIndex(hasVisibleText);
-	if (firstContent === -1) return lines;
-
-	return lines.map((line, index) => {
-		const prefix = index === firstContent ? `${pad}${dim(PROMPT_PREFIX)}` : continuation;
-		const combined = `${prefix}${line}`;
-		return visibleWidth(combined) > width ? truncateToWidth(combined, width, "") : combined;
+	const gutter = promptWidth(outputPad, width);
+	const continuation = " ".repeat(gutter);
+	const available = Math.max(1, width - gutter);
+	const rows = lines.flatMap((line) => visibleWidth(line) > available ? wrapTextWithAnsi(line, available) : [line]);
+	const firstContent = rows.findIndex(hasVisibleText);
+	return rows.map((line, index) => {
+		const prefix = gutter && index === firstContent ? continuation.slice(PROMPT_COLUMNS) + accent(PROMPT_PREFIX) : continuation;
+		return prefix + line;
 	});
 }
 
@@ -154,19 +151,19 @@ export function installUserMessageStyle(getEnabled: () => boolean): UserMessageH
 			const md = children[0] as unknown as MarkdownMutable;
 			flattenMarkdown(md);
 
-			const contentWidth = Math.max(1, safeWidth - outputPad - PROMPT_COLUMNS);
+			const contentWidth = safeWidth - promptWidth(outputPad, safeWidth);
 			const rawLines = md.render(contentWidth);
 			if (rawLines.length === 0) return rawLines;
 
-			const dim =
-				typeof patch.theme?.fg === "function"
-					? (text: string) => patch.theme!.fg("dim", text)
-					: (text: string) => text;
-			const lines = formatUserMessageLines(rawLines, outputPad, safeWidth, dim);
+			const theme = patch.theme;
+			const lines = formatUserMessageLines(rawLines, outputPad, safeWidth, (text) =>
+				theme ? theme.fg("accent", theme.bold(text)) : text,
+			).map((line) => theme ? theme.bg("userMessageBg", line) : line);
 			lines[0] = `${OSC133_ZONE_START}${lines[0]}`;
 			lines[lines.length - 1] = `${OSC133_ZONE_END}${OSC133_ZONE_FINAL}${lines[lines.length - 1]}`;
 			return lines;
 		} catch {
+			restoreMarkdown(children[0] as unknown as MarkdownMutable);
 			return original.call(this, width);
 		}
 	};

@@ -14,7 +14,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { config, loadOptions, setOptions, type Options } from "./config.ts";
 import contextCommand from "./context.ts";
-import { installPromptEditor } from "./editor.ts";
+import { installPromptEditor, removePromptEditor } from "./editor.ts";
 import { createFooterComponent } from "./footer.ts";
 import { createHeaderComponent } from "./header.ts";
 import { installToolGrouping, type ToolGroupingHooks } from "./tool-group.ts";
@@ -54,14 +54,11 @@ export default function piUi(pi: ExtensionAPI, overrides?: Partial<Options>): vo
 		userMessage ??= installUserMessageStyle(() => config.userMessage);
 		userMessage.setTheme(ctx.ui.theme);
 
-		// Deferred one tick so editors other extensions install in their own session_start land first;
-		// the wrapper then sits outside them and the `❯ ` prefix survives.
-		setTimeout(() => {
-			if (ctx.hasUI) installPromptEditor(ctx, config.editorPrefix);
-		}, 0);
+		installPromptEditor(ctx, config.editorPrefix);
 	});
 
-	pi.on("session_shutdown", async () => {
+	pi.on("session_shutdown", async (_event, ctx) => {
+		removePromptEditor(ctx);
 		toolGrouping?.shutdown();
 		toolGrouping = undefined;
 		userMessage?.shutdown();

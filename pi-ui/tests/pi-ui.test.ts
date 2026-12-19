@@ -10,7 +10,7 @@ import {
 	type ExtensionAPI,
 	type ToolRendererResolver,
 } from "@earendil-works/pi-coding-agent";
-import { CombinedAutocompleteProvider, Container, Spacer, visibleWidth } from "@earendil-works/pi-tui";
+import { CombinedAutocompleteProvider, Container, Spacer, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import piUi, {
 	DEFAULT_OPTIONS,
 	MASCOT_DESIGN_COUNT,
@@ -341,7 +341,7 @@ test("prompt prefix adds ❯ and hangs wrapped rows two columns under the text",
 	assert.equal(indentContinuationLine("\u001b[38;2;200;100;50m  → context"), "\u001b[38;2;200;100;50m  → context");
 });
 
-test("decorated editor leaves slash-command autocomplete rows and bottom border untouched", async () => {
+test("decorated editor preserves slash-command autocomplete content and bottom border", async () => {
 	const tui = { terminal: { rows: 40, columns: 80 }, requestRender() {} };
 	const editorTheme = {
 		borderColor: (s: string) => `\u001b[38;2;80;90;110m${s}\u001b[39m`,
@@ -381,7 +381,11 @@ test("decorated editor leaves slash-command autocomplete rows and bottom border 
 		assert.match(plain(after[1]!), /^❯ \//, "prompt row prefixed");
 		assert.equal(visibleWidth(after[1]!), 60, "prompt row keeps exact width");
 		assert.equal(after[2], before[2], "bottom border untouched");
-		assert.deepEqual(after.slice(3), before.slice(3), "autocomplete rows untouched");
+		assert.deepEqual(
+			after.slice(3).map((row) => row.slice(2).trimEnd()),
+			before.slice(3).map((row) => row.slice(paddingX).trimEnd()),
+			"autocomplete content untouched inside the native gutter",
+		);
 		assert.match(plain(after[3]!), /→ context/, "first letter of selected command preserved");
 		assert.match(plain(after[4]!), /help/, "first letter of unselected command preserved");
 	}
@@ -738,11 +742,16 @@ test("tool grouping automatically folds consecutive non-diff tools into a minima
 	}
 });
 
-test("user messages render borderless with a subtle ❯ prefix and hanging indent matching output style", () => {
+test("user turns use a compact shaded background and accent prompt without changing assistant Markdown", () => {
 	initTheme();
 	const theme = themeSpy();
+	theme.bg = (color, text) => {
+		assert.equal(color, "userMessageBg");
+		return `\x1b[48;5;236m${text}\x1b[49m`;
+	};
 	const formatted = formatUserMessageLines(["hello world", "second line"], 1, 40, (t) => t);
 	assert.deepEqual(formatted, [" ❯ hello world", "   second line"]);
+	assert.deepEqual(formatUserMessageLines(["abcdefZ"], 1, 8, (t) => t), [" ❯ abcde", "   fZ"]);
 
 	const hooks = installUserMessageStyle(() => true);
 	hooks.setTheme(theme as never);
@@ -752,11 +761,21 @@ test("user messages render borderless with a subtle ❯ prefix and hanging inden
 		// Preserves OSC 133 prompt zone markers on first and last lines.
 		assert.ok(raw[0]!.startsWith("\x1b]133;A\x07"));
 		assert.ok(raw.at(-1)!.includes("\x1b]133;B\x07\x1b]133;C\x07"));
-		// No shaded background slab or top/bottom blank padding rows.
+		// No extra blank padding rows.
 		const clean = raw.map((l) => l.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*\x07)/g, "").trimEnd());
 		assert.equal(clean[0], " ❯ first line");
 		assert.equal(clean.at(-1), "   second line");
-		assert.ok(!raw.some((l) => /\x1b\[48;/.test(l)), "no background fill slab");
+		assert.ok(raw.every((l) => l.includes("\x1b[48;5;236m")));
+		assert.ok(theme.calls.includes("accent"));
+		const text = "abcdefghij中文Z";
+		const message = new UserMessageComponent(text, undefined, 1);
+		for (const width of [5, 9, 12, 18]) {
+			const rows = message.render(width);
+			assert.ok(rows.every((line) => visibleWidth(line) <= width));
+			assert.equal(rows.map(stripTerminalSequences).map((row) => row.trim()).join("").replace(/^❯ /, ""), text);
+		}
+		const reply = new AssistantMessageComponent({ role: "assistant", content: [{ type: "text", text: "Answer" }] } as never);
+		assert.ok(!reply.render(40).join("").includes("\x1b[48;5;236m"));
 	} finally {
 		hooks.shutdown();
 	}
@@ -787,15 +806,24 @@ test("footer groups by question and degrades without cutting words", () => {
 	assert.match(wide[0]!, /^~\/projects\/agent\/pi-extensions\s+main\s+claude-opus-5-5 · medium$/);
 	// Stats row: tokens, gauge, cost, cache hit rate.
 	assert.match(wide[1]!, /↑187 ↓153k/);
-	assert.match(wide[1]!, /29% of 1\.0M/);
+	assert.match(wide[1]!, /context 29% · 1\.0M/);
 	assert.match(wide[1]!, /\$2\.99/);
 	assert.match(wide[1]!, /cache 94%/);
 
 	// Narrow: the model and branch drop before anything is truncated.
 	// Wide: cost and cache drop, gauge and tokens survive.
 	const narrow = renderFooter(info, stats, 46, theme as never).map(plain);
-	assert.match(narrow[1]!, /29% of 1\.0M/);
+	assert.match(narrow[1]!, /context 29% · 1\.0M/);
 	assert.doesNotMatch(narrow[1]!, /cache/);
+
+	const trans = { ...info, statuses: ["⇄ zh-Hans"] };
+	assert.match(plain(renderFooter(trans, stats, 32, theme as never)[1]!), /⇄ zh-Hans/);
+	assert.equal(plain(renderFooter(trans, stats, 2, theme as never)[1]!), "");
+	assert.equal(plain(renderFooter(trans, stats, 3, theme as never)[1]!), "29%");
+	for (let width = 1; width <= 80; width++) {
+		assert.ok(visibleWidth(renderFooter(trans, stats, width, theme as never)[1]!) <= width);
+	}
+	assert.equal(plain(contextGauge(0, 272_000, theme as never)), "context 0% · 272k");
 
 	// A fresh session omits zero values instead of printing them.
 	const fresh = renderFooter(
@@ -845,7 +873,7 @@ test("footer component refreshes model, thinking level, and context window immed
 	try {
 		const initial = footer.render(100);
 		assert.match(plain(initial[0]!), /claude-sonnet-4-5 · high$/);
-		assert.match(plain(initial[1]!), /0% of 200k/);
+		assert.match(plain(initial[1]!), /context 0% · 200k/);
 
 		// Unchanged state hits the cache.
 		assert.equal(footer.render(100), initial);
@@ -854,7 +882,7 @@ test("footer component refreshes model, thinking level, and context window immed
 		activeModel = { id: "claude-opus-4-6", contextWindow: 1_000_000 };
 		const afterModelSwitch = footer.render(100);
 		assert.match(plain(afterModelSwitch[0]!), /claude-opus-4-6 · high$/);
-		assert.match(plain(afterModelSwitch[1]!), /0% of 1\.0M/);
+		assert.match(plain(afterModelSwitch[1]!), /context 0% · 1\.0M/);
 
 		// Switching thinking level on startup must also immediately update.
 		activeThinkingLevel = "medium";
