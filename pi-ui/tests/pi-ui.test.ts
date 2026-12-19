@@ -708,19 +708,36 @@ test("tool grouping automatically folds consecutive non-diff tools into a minima
 		assert.match(collapsed, /└ ✓ Read src\/b\.ts · 2 lines/);
 
 		// Clicking toggles expanded view natively.
-		const clickResult = groups[0]!.handleMouse({
+		const click = (y: number) => groups[0]!.handleMouse({
 			type: "click",
 			button: "left",
 			x: 2,
-			y: 1,
+			y,
 			screenX: 2,
-			screenY: 1,
+			screenY: y,
 			width: 100,
 			height: 5,
 			shift: false,
 			alt: false,
 			ctrl: false,
 		});
+		const render = () => plain(groups[0]!.render(100).join("\n"));
+		assert.equal(click(3)?.handled, true);
+		const partial = render();
+		assert.match(partial, /└ Output/);
+		assert.match(partial, /Read src\/a\.ts · 3 lines/);
+		assert.match(partial, /Read src\/b\.ts · 2 lines/);
+		assert.equal(click(4), undefined);
+		assert.equal(render(), partial);
+		const lastTitle = partial.split("\n").findIndex((line) => line.includes("src/b.ts"));
+		assert.ok(lastTitle > 4);
+		assert.equal(click(lastTitle)?.handled, true);
+		assert.equal(render().match(/└ Output/g)?.length, 2);
+		click(3);
+		assert.match(render(), /Bash npm test · 1\.2s/);
+		assert.equal(render().match(/└ Output/g)?.length, 1);
+
+		const clickResult = click(1);
 		assert.equal(clickResult?.handled, true);
 		assert.equal(clickResult?.target.component, groups[0]);
 		assert.equal(groups[0]!.expanded, true);
@@ -730,6 +747,9 @@ test("tool grouping automatically folds consecutive non-diff tools into a minima
 		assert.ok(!expanded.includes("✓ ✓") && !expanded.includes("✓  ✓"), "no duplicate status icon");
 		assert.match(expanded, /├ Input/);
 		assert.match(expanded, /└ Output/);
+
+		click(1);
+		assert.equal(render(), collapsed);
 
 		// Shutdown cleanly ungroups and restores original children.
 		hooks.shutdown();
