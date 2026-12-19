@@ -2,12 +2,12 @@
  * Two line footer: where you are, what it costs.
  *
  *   ~/projects/agent/pi-extensions  main              claude-opus-5-5 · medium
- *   29% of 1.0M   $4.00   cache 98%                           code
+ *   29.3%/1.0M $4.00 cache 98%                           code
  *
  * Design rules (why it is quieter than one row of telemetry):
  * - Group by question, not by data source: identity on line 1, running state and cost on line 2.
  * - Only the things that change a decision get color: context pressure, active mode, and cost thresholds.
- * - One format per number: context always reads as `used% of window`, cache always reads as a hit rate.
+ * - One format per number: context always reads as `used%/window`, cache always reads as a hit rate.
  * - Anything at zero is omitted entirely rather than printed as `0.0%` / `W0`.
  */
 
@@ -76,8 +76,8 @@ export function contextGauge(used: number, window: number, theme: Theme): string
 	if (!Number.isFinite(window) || window <= 0) return theme.fg("dim", "context ?");
 	const ratio = contextRatio(used, window);
 	const color = contextColor(ratio);
-	const percent = theme.fg(color, `${Math.round(ratio * 100)}%`);
-	const windowLabel = window >= 1000 ? theme.fg("dim", ` of ${formatTokens(window)}`) : "";
+	const percent = theme.fg(color, `${Math.round(ratio * 1000) / 10}%`);
+	const windowLabel = window >= 1000 ? theme.fg("dim", `/${formatTokens(window)}`) : "";
 	return `${percent}${windowLabel}`;
 }
 
@@ -194,10 +194,10 @@ export function renderStatsRow(info: FooterInfo, stats: FooterStats, width: numb
 	for (const group of [...statuses, cost, cache]) {
 		if (!group) continue;
 		const next = [...base, ...fitting, group];
-		if (visibleWidth(joinGroups(next, "   ", theme)) > width - reserve) continue;
+		if (visibleWidth(joinGroups(next, " ", theme)) > width - reserve) continue;
 		fitting.push(group);
 	}
-	const left = joinGroups([...base, ...fitting], "   ", theme);
+	const left = joinGroups([...base, ...fitting], " ", theme);
 	return reserve ? left + " ".repeat(width - visibleWidth(left) - visibleWidth(right)) + right : left;
 }
 

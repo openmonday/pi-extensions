@@ -825,7 +825,7 @@ test("footer groups by question and degrades without cutting words", () => {
 	assert.match(wide[0]!, /^~\/projects\/agent\/pi-extensions\s+main\s+claude-opus-5-5 · medium$/);
 	// Stats row: context usage, cost, cache hit rate — no token arrows or bar cells.
 	assert.doesNotMatch(wide[1]!, /[↑↓▰▱]/);
-	assert.match(wide[1]!, /^29% of 1\.0M\s+\$2\.99\s+cache 94%$/);
+	assert.match(wide[1]!, /^29\.3%\/1\.0M \$2\.99 cache 94%$/);
 
 	// Mode statuses (`◆ code` / `◇ plan`) render with themed Nerd Font locks.
 	const lockedTheme = themeSpy();
@@ -844,12 +844,12 @@ test("footer groups by question and degrades without cutting words", () => {
 	assert.deepEqual(plainStatusTheme.calls, ["muted"]);
 
 	const withMode = renderFooter({ ...info, statuses: [" code"] }, stats, 100, theme as never).map(plain);
-	assert.match(withMode[1]!, /^29% of 1\.0M   \$2\.99   cache 94% + code$/);
+	assert.match(withMode[1]!, /^29\.3%\/1\.0M \$2\.99 cache 94% + code$/);
 	assert.equal(visibleWidth(withMode[1]!), 100);
 
 	// Narrow: cost and cache drop before context usage and mode status.
-	const narrow = renderFooter({ ...info, statuses: [" code"] }, stats, 24, theme as never).map(plain);
-	assert.match(narrow[1]!, /^29% of 1\.0M\s+ code$/);
+	const narrow = renderFooter({ ...info, statuses: [" code"] }, stats, 22, theme as never).map(plain);
+	assert.match(narrow[1]!, /^29\.3%\/1\.0M\s+ code$/);
 	assert.doesNotMatch(narrow[1]!, /cache|\$2\.99/);
 
 	const trans = { ...info, statuses: ["⇄ zh-Hans"] };
@@ -859,7 +859,8 @@ test("footer groups by question and degrades without cutting words", () => {
 	for (let width = 1; width <= 80; width++) {
 		assert.ok(visibleWidth(renderFooter(trans, stats, width, theme as never)[1]!) <= width);
 	}
-	assert.equal(plain(contextGauge(0, 272_000, theme as never)), "0% of 272k");
+	assert.equal(plain(contextGauge(0, 272_000, theme as never)), "0%/272k");
+	assert.equal(plain(contextGauge(4000, 1_000_000, theme as never)), "0.4%/1.0M");
 
 	// A fresh session omits zero values instead of printing them.
 	const fresh = renderFooter(
@@ -868,7 +869,7 @@ test("footer groups by question and degrades without cutting words", () => {
 		100,
 		theme as never,
 	).map(plain);
-	assert.match(fresh[1]!, /^1% of 200k/);
+	assert.match(fresh[1]!, /^1\.3%\/200k/);
 	assert.doesNotMatch(fresh[1]!, /[↑↓▰▱]|cache/);
 
 	assert.equal(shortenPath("/Users/openmonday/code", "/Users/openmonday"), "~/code");
@@ -909,7 +910,7 @@ test("footer component refreshes model, thinking level, and context window immed
 	try {
 		const initial = footer.render(100);
 		assert.match(plain(initial[0]!), /claude-sonnet-4-5 · high$/);
-		assert.match(plain(initial[1]!), /^0% of 200k$/);
+		assert.match(plain(initial[1]!), /^0%\/200k$/);
 
 		// Unchanged state hits the cache.
 		assert.equal(footer.render(100), initial);
@@ -918,7 +919,7 @@ test("footer component refreshes model, thinking level, and context window immed
 		activeModel = { id: "claude-opus-4-6", contextWindow: 1_000_000 };
 		const afterModelSwitch = footer.render(100);
 		assert.match(plain(afterModelSwitch[0]!), /claude-opus-4-6 · high$/);
-		assert.match(plain(afterModelSwitch[1]!), /^0% of 1\.0M$/);
+		assert.match(plain(afterModelSwitch[1]!), /^0%\/1\.0M$/);
 
 		// Switching thinking level on startup must also immediately update.
 		activeThinkingLevel = "medium";

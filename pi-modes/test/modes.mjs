@@ -76,12 +76,12 @@ test('changing web does not change plan', t => {
   assert.ok(modes.get('plan').tools.includes('web_search'));
 });
 
-test('Shift+Tab applies model before thinking, preserves nested IDs and respects lock', async t => {
+test('Alt+M applies model before thinking, preserves nested IDs and respects lock', async t => {
   const overrides = { minimal: { model: undefined, thinkingLevel: 'off' }, web: { model: 'test/org/model', thinkingLevel: 'high' } };
   const s = setup(t, [], overrides);
   await s.ready;
   assert.equal(s.state.thinking, 'off');
-  await s.handlers['shift+tab'](s.ctx);
+  await s.handlers['alt+m'](s.ctx);
   assert.deepEqual(s.ctx.model, { provider: 'test', id: 'org/model' });
   assert.equal(s.state.thinking, 'high');
   assert.equal(s.state.status, ' web');

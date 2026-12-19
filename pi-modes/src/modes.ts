@@ -108,7 +108,7 @@ export function registerModes(pi: ExtensionAPI, { modes, initial }: { modes: Map
     description: 'Choose a mode before the first message',
     handler: (args, ctx) => select(ctx, args.trim()),
   });
-  pi.registerShortcut('shift+tab', {
+  pi.registerShortcut('alt+m', {
     description: 'Cycle session mode',
     handler: ctx => {
       const names = [...modes.keys()];

@@ -1,8 +1,8 @@
 # pi-modes
 
-Use `/mode` to open the picker, `/mode web` to choose directly, or Shift+Tab to cycle. The footer shows Nerd Font open and closed locks before and after the first run.
+Use `/mode` to open the picker, `/mode web` to choose directly, or Alt+M to cycle. The footer shows Nerd Font open and closed locks before and after the first run.
 
-Pi reserves Shift+Tab for thinking by default. Move that action in `~/.pi/agent/keybindings.json` by adding `"app.thinking.cycle": "ctrl+shift+m"` and restart Pi. Otherwise Pi skips the extension shortcut.
+Shift+Tab remains reserved for Pi’s thinking level. On macOS, configure Option as Meta in your terminal if Option+M types `µ`.
 
 Use `/new` to start over. Sessions with existing user messages and no saved mode keep their native behavior.
 
