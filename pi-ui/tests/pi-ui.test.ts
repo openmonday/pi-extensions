@@ -1046,3 +1046,53 @@ test("fullscreen tool groups route terminal clicks to the displayed title and pr
 		hooks.shutdown();
 	}
 });
+
+test("/reload groups historical Bash cards built before session_start and keeps grouping live calls", async () => {
+	initTheme();
+	const chat = new Container();
+	const ctx = { hasUI: true, ui: { theme: themeSpy() } };
+	const { pi, events, toolRenderers } = fakePi();
+	piUi(pi, { header: false, footer: false, editorPrefix: false, userMessage: false });
+	const resolve = toolRenderers[0] as ToolRendererResolver;
+	const emit = (name: string) => {
+		const handler = events.get(name)![0] as (event: unknown, context: unknown) => Promise<void>;
+		return handler({ type: name, reason: "reload" }, ctx);
+	};
+	const addBash = (command: string) => {
+		const tool = new ToolExecutionComponent("bash", command, { command }, {}, resolve("bash", () => undefined) as never,
+			{ requestRender() {} } as never, "/repo");
+		tool.updateResult({ content: [{ type: "text", text: "ok" }], isError: false }, false);
+		chat.addChild(tool);
+	};
+	try {
+		// InteractiveMode restores the transcript in beforeSessionStart on reload.
+		addBash("first");
+		chat.addChild(new AssistantMessageComponent(undefined, false, undefined, "", 1, []));
+		addBash("second");
+		await emit("session_start");
+		const group = chat.children[0];
+		assert.ok(group instanceof ToolGroupComponent);
+		assert.equal(group.children.length, 2);
+		addBash("third");
+		assert.equal(group.children.length, 3);
+		assert.match(plain(chat.render(100).join("\n")), /Bash: 3 done/);
+	} finally {
+		await emit("session_shutdown");
+		setOptions(undefined);
+	}
+	assert.equal(chat.children.filter(child => child instanceof ToolExecutionComponent).length, 3);
+});
+
+test("/reload respects disabled grouping before restoring history", () => {
+	const { pi, toolRenderers } = fakePi();
+	const original = Container.prototype.addChild;
+	Object.assign(pi, { getSettings: () => ({ "pi-ui": { toolGrouping: false } }) });
+	try {
+		piUi(pi);
+		const resolve = toolRenderers[0] as ToolRendererResolver;
+		assert.equal(resolve("bash", () => undefined)?.renderShell, "self");
+		assert.equal(Container.prototype.addChild, original);
+	} finally {
+		setOptions(undefined);
+	}
+});

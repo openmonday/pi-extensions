@@ -26,8 +26,10 @@ export default function piUi(pi: ExtensionAPI, overrides?: Partial<Options>): vo
 	let toolGrouping: ToolGroupingHooks | undefined;
 	let userMessage: UserMessageHooks | undefined;
 
-	// Everything visual is installed per session: Pi resets extension UI between sessions.
-	pi.on("session_start", async (_event, ctx) => {
+	let initialized = false;
+	function initializeRendering(hasUI: boolean): void {
+		if (initialized) return;
+		initialized = true;
 		let settings: unknown;
 		try {
 			settings = pi.getSettings?.();
@@ -35,8 +37,15 @@ export default function piUi(pi: ExtensionAPI, overrides?: Partial<Options>): vo
 			settings = undefined;
 		}
 		loadOptions(settings, overrides);
+		if (hasUI && config.toolCards && config.toolGrouping) {
+			toolGrouping = installToolGrouping(() => config.toolCards && config.toolGrouping);
+		}
+	}
 
+	pi.on("session_start", async (_event, ctx) => {
+		initializeRendering(ctx.hasUI);
 		if (!ctx.hasUI) return;
+		toolGrouping?.setTheme(ctx.ui.theme);
 
 		if (config.header) {
 			ctx.ui.setHeader((tui, theme) =>
@@ -48,9 +57,6 @@ export default function piUi(pi: ExtensionAPI, overrides?: Partial<Options>): vo
 			ctx.ui.setFooter((tui, theme, footerData) => createFooterComponent(ctx, tui, theme, footerData));
 		}
 
-		toolGrouping ??= installToolGrouping(() => config.toolCards && config.toolGrouping);
-		toolGrouping.setTheme(ctx.ui.theme);
-
 		userMessage ??= installUserMessageStyle(() => config.userMessage);
 		userMessage.setTheme(ctx.ui.theme);
 
@@ -61,13 +67,19 @@ export default function piUi(pi: ExtensionAPI, overrides?: Partial<Options>): vo
 		removePromptEditor(ctx);
 		toolGrouping?.shutdown();
 		toolGrouping = undefined;
+		initialized = false;
 		userMessage?.shutdown();
 		userMessage = undefined;
 	});
 
 	if (config.toolCards) {
 		const toolRenderers = createToolRenderers();
-		pi.registerToolRenderer((toolName, next) => (config.toolCards ? toolRenderers(toolName, next) : next()));
+		pi.registerToolRenderer((toolName, next) => {
+			// On /reload Pi rebuilds history before session_start. The resolver runs
+			// just before each ToolExecutionComponent is constructed and appended.
+			initializeRendering(true);
+			return config.toolCards ? toolRenderers(toolName, next) : next();
+		});
 	}
 	if (config.contextCommand) contextCommand(pi);
 }
