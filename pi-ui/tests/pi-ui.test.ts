@@ -10,7 +10,7 @@ import {
 	type ExtensionAPI,
 	type ToolRendererResolver,
 } from "@earendil-works/pi-coding-agent";
-import { CombinedAutocompleteProvider, Container, Spacer, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { CombinedAutocompleteProvider, Container, ScrollView, Spacer, TuiAltScreen, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import piUi, {
 	DEFAULT_OPTIONS,
 	MASCOT_DESIGN_COUNT,
@@ -979,4 +979,70 @@ test("summarizeUsage and /context helpers work off the public usage fields", () 
 	const report = formatContextReport(parts, 200_000, 25_000, "cache 80% hit", themeSpy() as never, 80).map(plain).join("\n");
 	assert.match(report, /Context/);
 	assert.match(report, /cache 80% hit/);
+});
+
+test("fullscreen tool groups route terminal clicks to the displayed title and preserve drag selection", async () => {
+	initTheme();
+	const { createToolRenderers } = await import("../src/tools.ts");
+	const resolve = createToolRenderers();
+	let input!: (data: string) => void;
+	let output = "";
+	const terminal = new Proxy({
+		columns: 100, rows: 32, kittyProtocolActive: false,
+		start(handler: typeof input) { input = handler; },
+		stop() {}, write(data: string) { output += data; },
+	}, { get: (target, key) => Reflect.get(target, key) ?? (() => {}) });
+	const tui = new TuiAltScreen(terminal as never, false, undefined, { copyOnSelect: false });
+	const hooks = installToolGrouping(() => true);
+	const chat = new Container();
+	try {
+		// Other extensions can supply immutable components to any Container.
+		const unrelated = new Container();
+		unrelated.addChild(Object.freeze({ render: () => [], invalidate() {} }));
+		unrelated.clear();
+		for (const command of ["first", "second"]) {
+			const def = resolve("bash", () => undefined);
+			const tool = new ToolExecutionComponent("bash", command, { command }, {}, def as never, tui, "/repo");
+			tool.updateResult({ content: [{ type: "text", text: `output-${command}` }], isError: false }, false);
+			chat.addChild(tool);
+		}
+		tui.setLayoutRoot(new ScrollView(chat, { primary: true, follow: "end" }));
+		tui.start();
+		tui.renderNow(true);
+		const group = chat.children[0] as ToolGroupComponent;
+		const lines = () => group.render(100).map(plain);
+		const click = (row: number) => {
+			input(`\x1b[<0;8;${row}M`);
+			input(`\x1b[<0;8;${row}m`);
+			tui.renderNow(true);
+		};
+		input("\x1b[<35;8;4M");
+		await new Promise(resolve => setTimeout(resolve, 60));
+		assert.match(output, /▸/);
+		assert.match(lines()[3]!, /▸ ✓ Bash second/);
+		click(4);
+		assert.match(lines()[3]!, /▾ ✓ Bash second/);
+		input("\x1b[<35;8;5M");
+		assert.doesNotMatch(lines().join("\n"), /[▸▾]/);
+		assert.match(lines().join("\n"), /output-second/);
+		assert.doesNotMatch(lines().join("\n"), /output-first/);
+		click(2);
+		assert.equal(group.expanded, true);
+		click(lines().findIndex(line => line.includes("Bash second")) + 1);
+		assert.match(lines().join("\n"), /output-first/);
+		assert.doesNotMatch(lines().join("\n"), /output-second/);
+		input("\x1b[<0;3;3M");
+		input("\x1b[<32;10;3M");
+		input("\x1b[<0;10;3m");
+		assert.equal(tui.hasActiveSelection(), true);
+		assert.match(lines().join("\n"), /output-first/);
+		input("\x1b[<35;8;3M");
+		assert.match(lines()[2]!, /▾/);
+		input("\x1b[<35;8;32M"); // No leave event reaches the group.
+		await new Promise(resolve => setTimeout(resolve, 1050));
+		assert.doesNotMatch(lines()[2]!, /▾/);
+	} finally {
+		tui.stop();
+		hooks.shutdown();
+	}
 });

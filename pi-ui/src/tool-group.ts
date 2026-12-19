@@ -82,6 +82,7 @@ type GroupingPatch = {
 	enabled: () => boolean;
 	theme?: Theme;
 	groups: Set<ToolGroupComponent>;
+	hover?: { tool: ToolLike; timer: ReturnType<typeof setTimeout> };
 	animationTimer?: ReturnType<typeof setTimeout>;
 	original: {
 		addChild: (component: unknown) => void;
@@ -321,6 +322,26 @@ function scheduleAnimation(patch: GroupingPatch): void {
 	(patch.animationTimer as unknown as { unref?: () => void }).unref?.();
 }
 
+// Pi dispatches moves only to the hit component, with no leave event. Like a
+// transient scrollbar, expire the affordance without intercepting terminal input.
+function showToolHint(patch: GroupingPatch, tool?: ToolLike): void {
+	const previous = patch.hover;
+	if (previous && previous.tool === tool) {
+		previous.timer.refresh();
+		return;
+	}
+	if (previous) {
+		clearTimeout(previous.timer);
+		patch.hover = undefined;
+	}
+	if (tool) {
+		const timer = setTimeout(() => showToolHint(patch), 1000);
+		timer.unref();
+		patch.hover = { tool, timer };
+	}
+	if (patch.active) (tool ?? previous?.tool)?.ui?.requestRender?.();
+}
+
 /**
  * Minimalist grouped container for 2+ consecutive non-diff tools.
  * Implements `setExpanded` (for `Ctrl+O`) and `handleMouse` (for native Pi clicks).
@@ -347,6 +368,7 @@ export class ToolGroupComponent extends Container {
 	}
 
 	removeTool(tool: ToolLike): void {
+		if (this.patch.hover?.tool === tool) showToolHint(this.patch);
 		const idx = this.children.indexOf(tool);
 		if (idx >= 0) this.children.splice(idx, 1);
 		if (tool[PARENT_KEY] === this) delete tool[PARENT_KEY];
@@ -354,6 +376,7 @@ export class ToolGroupComponent extends Container {
 	}
 
 	releaseTools(): ToolLike[] {
+		if (this.patch.hover && this.children.includes(this.patch.hover.tool)) showToolHint(this.patch);
 		const tools = [...(this.children as ToolLike[])];
 		this.children.length = 0;
 		this.patch.groups.delete(this);
@@ -368,6 +391,10 @@ export class ToolGroupComponent extends Container {
 	}
 
 	override handleMouse(event: TuiMouseEvent): MouseDispatchResult {
+		if (event.type === "move" || event.type === "wheel" || event.type === "drag") {
+			showToolHint(this.patch, event.type === "move" ? this.titleRows.get(event.y) : undefined);
+			return undefined;
+		}
 		if (event.type !== "click" || event.button !== "left") return undefined;
 		if (event.y === 1) {
 			this.setExpanded(!this.expanded);
@@ -443,12 +470,14 @@ export class ToolGroupComponent extends Container {
 			const tool = tools[i]!;
 			const st = statuses[i]!;
 			const last = i === tools.length - 1;
-			const branch = last ? "└" : "├";
+			const branch = this.patch.hover?.tool === tool
+				? theme.fg("accent", tool.expanded ? "▾" : "▸")
+				: theme.fg("dim", last ? "└" : "├");
 			const cont = last ? "   " : ` ${theme.fg("dim", "│")} `;
 			const icon = statusIcon(st, Boolean(tool.executionStarted), theme);
 			this.titleRows.set(lines.length, tool);
 			if (!tool.expanded) {
-				const prefix = ` ${theme.fg("dim", branch)} ${icon} `;
+				const prefix = ` ${branch} ${icon} `;
 				const room = Math.max(8, usable - visibleWidth(prefix));
 				const summary = toolCallSummary(toolNameOf(tool), tool.args, tool.cwd);
 				const tail = collapsedTail(tool, st, theme);
@@ -458,7 +487,7 @@ export class ToolGroupComponent extends Container {
 			}
 			const rows = expandedChildRows(tool, innerWidth, theme);
 			for (let r = 0; r < rows.length; r++) {
-				const lead = r === 0 ? ` ${theme.fg("dim", branch)} ${icon} ` : cont;
+				const lead = r === 0 ? ` ${branch} ${icon} ` : cont;
 				lines.push(truncateToWidth(`${lead}${rows[r]!}`, usable, ""));
 			}
 			if (!last) lines.push(` ${theme.fg("dim", "│")}`);
@@ -567,7 +596,6 @@ export function installToolGrouping(getEnabled: () => boolean): ToolGroupingHook
 	patch.installed = {
 		addChild(this: Container, component: unknown) {
 			const res = original.addChild.call(this, component);
-			if (component && typeof component === "object") (component as ToolLike)[PARENT_KEY] = this;
 			maybeGroup(patch, this, component);
 			return res;
 		},
@@ -606,6 +634,7 @@ export function installToolGrouping(getEnabled: () => boolean): ToolGroupingHook
 	patch.dispose = () => {
 		if (!patch.active) return;
 		patch.active = false;
+		showToolHint(patch);
 		if (patch.animationTimer) {
 			clearTimeout(patch.animationTimer);
 			patch.animationTimer = undefined;
