@@ -822,7 +822,7 @@ test("footer groups by question and degrades without cutting words", () => {
 	const wide = renderFooter(info, stats, 100, theme as never).map(plain);
 	assert.equal(wide.length, 2);
 	// Identity row: path, branch, model.
-	assert.match(wide[0]!, /^~\/projects\/agent\/pi-extensions\s+main\s+claude-opus-5-5 · medium$/);
+	assert.match(wide[0]!, /^~\/projects\/agent\/pi-extensions main\s+claude-opus-5-5 · medium$/);
 	// Stats row: context usage, cost, cache hit rate — no token arrows or bar cells.
 	assert.doesNotMatch(wide[1]!, /[↑↓▰▱]/);
 	assert.match(wide[1]!, /^29\.3%\/1\.0M \$2\.99 cache 94%$/);

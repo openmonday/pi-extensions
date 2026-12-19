@@ -1,7 +1,7 @@
 /**
  * Two line footer: where you are, what it costs.
  *
- *   ~/projects/agent/pi-extensions  main              claude-opus-5-5 · medium
+ *   ~/projects/agent/pi-extensions main              claude-opus-5-5 · medium
  *   29.3%/1.0M $4.00 cache 98%                           code
  *
  * Design rules (why it is quieter than one row of telemetry):
@@ -151,7 +151,7 @@ export function renderIdentityRow(info: FooterInfo, width: number, theme: Theme)
 	const right = model + thinking;
 
 	let branch = info.branch ? theme.fg("accent", info.branch) : "";
-	let left = joinGroups([theme.fg("muted", shortenPath(info.cwd)), branch], "  ", theme);
+	let left = joinGroups([theme.fg("muted", shortenPath(info.cwd)), branch], " ", theme);
 	if (visibleWidth(left) + visibleWidth(right) + 2 <= width) {
 		const pad = width - visibleWidth(left) - visibleWidth(right);
 		return left + " ".repeat(pad) + right;
