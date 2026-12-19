@@ -5,7 +5,7 @@
  *   1. startup header with an animated Braille moon, one design
  *      picked at random per session                           ctx.ui.setHeader
  *   2. `❯ ` prompt prefix with two column hanging indent      ctx.ui.setEditorComponent
- *   3. two line footer (path · branch · model / tokens · context · cost)  ctx.ui.setFooter
+ *   3. two line footer (path · branch · model / context · status · cost)  ctx.ui.setFooter
  *   4. borderless tool cards + auto-grouped `Multiple Tools`  pi.registerToolRenderer + tool-group
  *   5. minimalist borderless `❯ ` user messages               user-message
  *   6. `/context`                                             pi.registerCommand + ctx.getContextUsage
@@ -111,6 +111,7 @@ export {
 	contextGauge,
 	contextRatio,
 	createFooterComponent,
+	formatStatus,
 	formatTokens,
 	renderFooter,
 	renderIdentityRow,

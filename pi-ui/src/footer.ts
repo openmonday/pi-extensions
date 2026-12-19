@@ -2,13 +2,12 @@
  * Two line footer: where you are, what it costs.
  *
  *   ~/projects/agent/pi-extensions  main              claude-opus-5-5 · medium
- *   ↑187 ↓153k   ▰▰▱▱▱▱▱▱ 29% of 1.0M   $4.00   cache 98%
+ *   29% of 1.0M   ▪ code   $4.00   cache 98%
  *
  * Design rules (why it is quieter than one row of telemetry):
- * - Group by question, not by data source: identity on line 1, running cost on line 2.
- * - Only the things that change a decision get color: context pressure and cost thresholds.
- * - One format per number: token counts always carry an arrow for direction, cache always reads
- *   as a hit rate, context always reads as `used% of window` next to its gauge.
+ * - Group by question, not by data source: identity on line 1, running state and cost on line 2.
+ * - Only the things that change a decision get color: context pressure, active mode, and cost thresholds.
+ * - One format per number: context always reads as `used% of window`, cache always reads as a hit rate.
  * - Anything at zero is omitted entirely rather than printed as `0.0%` / `W0`.
  */
 
@@ -72,18 +71,38 @@ export function contextColor(ratio: number): "dim" | "accent" | "warning" | "err
 	return "dim";
 }
 
-const BAR_CELLS = 8;
-
-/** Eight-cell gauge plus percentage; the window size is appended once, not per cell. */
+/** Context percentage plus window size; no bar cells competing with the conversation. */
 export function contextGauge(used: number, window: number, theme: Theme): string {
 	if (!Number.isFinite(window) || window <= 0) return theme.fg("dim", "context ?");
 	const ratio = contextRatio(used, window);
-	const filled = Math.round(ratio * BAR_CELLS);
 	const color = contextColor(ratio);
-	const bar = theme.fg(color, "▰".repeat(filled)) + theme.fg("dim", "▱".repeat(BAR_CELLS - filled));
 	const percent = theme.fg(color, `${Math.round(ratio * 100)}%`);
 	const windowLabel = window >= 1000 ? theme.fg("dim", ` of ${formatTokens(window)}`) : "";
-	return `${bar} ${percent}${windowLabel}`;
+	return `${percent}${windowLabel}`;
+}
+
+const ANSI_RE = /\x1b\[/;
+const MODE_STATUS_RE = /^([◆◇])\s*(.+)$/;
+
+/**
+ * Normalize extension status text into the footer's quiet palette.
+ * Already-styled statuses (containing ANSI escapes) pass through untouched; plain mode
+ * markers (`◆ code` / `◇ code`) use crisp single-cell pips so they never crowd the label
+ * or clash in unstyled foreground.
+ */
+export function formatStatus(status: string, theme: Theme): string {
+	const trimmed = status.trim();
+	if (!trimmed) return "";
+	if (ANSI_RE.test(trimmed)) return status;
+	const mode = MODE_STATUS_RE.exec(trimmed);
+	if (mode) {
+		const locked = mode[1] === "◆";
+		const name = mode[2]!.trim();
+		if (!name) return "";
+		const marker = locked ? theme.fg("accent", "▪") : theme.fg("dim", "▫");
+		return `${marker} ${theme.fg("muted", name)}`;
+	}
+	return theme.fg("muted", trimmed);
 }
 
 /** Cache hit rate over all prompt tokens; omitted when caching never kicked in. */
@@ -148,21 +167,18 @@ export function renderIdentityRow(info: FooterInfo, width: number, theme: Theme)
 }
 
 /**
- * Stats row: tokens, context gauge, cost, cache hit rate, extension statuses.
- * Groups drop from least to most important when the terminal is narrow, so the gauge and token
- * counts always survive.
+ * Stats row: context usage, extension statuses, cost, cache hit rate.
+ * Groups drop from least to most important when the terminal is narrow, so context usage
+ * always survives.
  */
 export function renderStatsRow(info: FooterInfo, stats: FooterStats, width: number, theme: Theme): string {
-	const tokens: string[] = [];
-	if (stats.input > 0) tokens.push(`${theme.fg("dim", "↑")}${theme.fg("muted", formatTokens(stats.input))}`);
-	if (stats.output > 0) tokens.push(`${theme.fg("dim", "↓")}${theme.fg("muted", formatTokens(stats.output))}`);
-	const tokenGroup = tokens.join(" ");
 	const gauge = contextGauge(stats.contextUsed, stats.contextWindow, theme);
 	const cost = stats.cost > 0 ? theme.fg(costColor(stats.cost), `$${stats.cost.toFixed(2)}`) : "";
 	const hit = cacheHitRate(stats);
 	const cache = hit === null ? "" : `${theme.fg("dim", "cache")} ${theme.fg("muted", `${hit}%`)}`;
+	const statuses = info.statuses.map((status) => formatStatus(status, theme)).filter(Boolean);
 
-	// The gauge and token counts are the floor; if even the gauge does not fit, shrink it.
+	// Context usage is the floor; if even the full label does not fit, shrink it to the percent.
 	let primary = gauge;
 	if (visibleWidth(gauge) > width) {
 		const ratio = contextRatio(stats.contextUsed, stats.contextWindow);
@@ -170,15 +186,10 @@ export function renderStatsRow(info: FooterInfo, stats: FooterStats, width: numb
 		if (short.length > width) return "";
 		primary = theme.fg(contextColor(ratio), short);
 	}
-	const base = [tokenGroup, primary];
-	if (visibleWidth(joinGroups(base, "   ", theme)) > width) {
-		// Tokens go first so the context number is never crowded out by them.
-		base[0] = "";
-		if (visibleWidth(joinGroups([primary], "   ", theme)) > width) base[1] = "";
-	}
+	const base = visibleWidth(primary) <= width ? [primary] : [];
 	// Add the rest only while the row still fits, in the order a reader would drop them.
 	const fitting: string[] = [];
-	for (const group of [...info.statuses, cost, cache]) {
+	for (const group of [...statuses, cost, cache]) {
 		if (!group) continue;
 		const next = [...base, ...fitting, group];
 		if (visibleWidth(joinGroups(next, "   ", theme)) > width) continue;

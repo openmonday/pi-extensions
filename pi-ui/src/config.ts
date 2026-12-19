@@ -8,7 +8,7 @@
 export type Options = {
 	/** Claude Code style startup header with the animated moon-and-cat mascot. */
 	header: boolean;
-	/** Two line footer: path · branch · model, then tokens · context gauge · cost. */
+	/** Two line footer: path · branch · model, then context · status · cost. */
 	footer: boolean;
 	/** `❯ ` prompt prefix and two column hanging indent for wrapped input rows. */
 	editorPrefix: boolean;

@@ -36,6 +36,7 @@ import piUi, {
 	headerSceneWidth,
 	cacheHitRate,
 	contextGauge,
+	formatStatus,
 	renderFooter,
 	resolveDiffPalette,
 	shortenPath,
@@ -802,26 +803,42 @@ test("footer groups by question and degrades without cutting words", () => {
 	assert.equal(wide.length, 2);
 	// Identity row: path, branch, model.
 	assert.match(wide[0]!, /^~\/projects\/agent\/pi-extensions\s+main\s+claude-opus-5-5 · medium$/);
-	// Stats row: tokens, gauge, cost, cache hit rate.
-	assert.match(wide[1]!, /↑187 ↓153k/);
-	assert.match(wide[1]!, /▰▰▱▱▱▱▱▱ 29% of 1\.0M/);
-	assert.match(wide[1]!, /\$2\.99/);
-	assert.match(wide[1]!, /cache 94%/);
+	// Stats row: context usage, cost, cache hit rate — no token arrows or bar cells.
+	assert.doesNotMatch(wide[1]!, /[↑↓▰▱]/);
+	assert.match(wide[1]!, /^29% of 1\.0M\s+\$2\.99\s+cache 94%$/);
 
-	// Narrow: the model and branch drop before anything is truncated.
-	// Wide: cost and cache drop, gauge and tokens survive.
-	const narrow = renderFooter(info, stats, 46, theme as never).map(plain);
-	assert.match(narrow[1]!, /▰▰▱▱▱▱▱▱ 29% of 1\.0M/);
-	assert.doesNotMatch(narrow[1]!, /cache/);
+	// Mode statuses (`◆ code` / `◇ plan`) render with crisp themed single-cell pips instead of raw diamonds.
+	const lockedTheme = themeSpy();
+	assert.equal(plain(formatStatus("◆ code", lockedTheme as never)), "▪ code");
+	assert.deepEqual(lockedTheme.calls, ["accent", "muted"]);
+	const unlockedTheme = themeSpy();
+	assert.equal(plain(formatStatus("◇ plan", unlockedTheme as never)), "▫ plan");
+	assert.deepEqual(unlockedTheme.calls, ["dim", "muted"]);
+	// Already-styled extension statuses pass through untouched; plain ones adopt muted theme color.
+	const preStyled = "\u001b[36m⇄\u001b[39m\u001b[90m zh-Hans\u001b[39m";
+	const passthroughTheme = themeSpy();
+	assert.equal(formatStatus(preStyled, passthroughTheme as never), preStyled);
+	assert.deepEqual(passthroughTheme.calls, []);
+	const plainStatusTheme = themeSpy();
+	assert.equal(plain(formatStatus("running tests", plainStatusTheme as never)), "running tests");
+	assert.deepEqual(plainStatusTheme.calls, ["muted"]);
+
+	const withMode = renderFooter({ ...info, statuses: ["◆ code"] }, stats, 100, theme as never).map(plain);
+	assert.equal(withMode[1], "29% of 1.0M   ▪ code   $2.99   cache 94%");
+
+	// Narrow: cost and cache drop before context usage and mode status.
+	const narrow = renderFooter({ ...info, statuses: ["◆ code"] }, stats, 24, theme as never).map(plain);
+	assert.match(narrow[1]!, /^29% of 1\.0M\s+▪ code$/);
+	assert.doesNotMatch(narrow[1]!, /cache|\$2\.99/);
 
 	const trans = { ...info, statuses: ["⇄ zh-Hans"] };
-	assert.match(plain(renderFooter(trans, stats, 32, theme as never)[1]!), /⇄ zh-Hans/);
+	assert.match(plain(renderFooter(trans, stats, 24, theme as never)[1]!), /⇄ zh-Hans/);
 	assert.equal(plain(renderFooter(trans, stats, 2, theme as never)[1]!), "");
 	assert.equal(plain(renderFooter(trans, stats, 3, theme as never)[1]!), "29%");
 	for (let width = 1; width <= 80; width++) {
 		assert.ok(visibleWidth(renderFooter(trans, stats, width, theme as never)[1]!) <= width);
 	}
-	assert.equal(plain(contextGauge(0, 272_000, theme as never)), "▱▱▱▱▱▱▱▱ 0% of 272k");
+	assert.equal(plain(contextGauge(0, 272_000, theme as never)), "0% of 272k");
 
 	// A fresh session omits zero values instead of printing them.
 	const fresh = renderFooter(
@@ -830,8 +847,8 @@ test("footer groups by question and degrades without cutting words", () => {
 		100,
 		theme as never,
 	).map(plain);
-	assert.match(fresh[1]!, /^↑120 ↓340/);
-	assert.doesNotMatch(fresh[1]!, /cache/);
+	assert.match(fresh[1]!, /^1% of 200k/);
+	assert.doesNotMatch(fresh[1]!, /[↑↓▰▱]|cache/);
 
 	assert.equal(shortenPath("/Users/openmonday/code", "/Users/openmonday"), "~/code");
 	assert.equal(tailPath("~/projects/agent/pi-extensions", 20).startsWith("…"), true);
@@ -871,7 +888,7 @@ test("footer component refreshes model, thinking level, and context window immed
 	try {
 		const initial = footer.render(100);
 		assert.match(plain(initial[0]!), /claude-sonnet-4-5 · high$/);
-		assert.match(plain(initial[1]!), /▱▱▱▱▱▱▱▱ 0% of 200k/);
+		assert.match(plain(initial[1]!), /^0% of 200k$/);
 
 		// Unchanged state hits the cache.
 		assert.equal(footer.render(100), initial);
@@ -880,7 +897,7 @@ test("footer component refreshes model, thinking level, and context window immed
 		activeModel = { id: "claude-opus-4-6", contextWindow: 1_000_000 };
 		const afterModelSwitch = footer.render(100);
 		assert.match(plain(afterModelSwitch[0]!), /claude-opus-4-6 · high$/);
-		assert.match(plain(afterModelSwitch[1]!), /▱▱▱▱▱▱▱▱ 0% of 1\.0M/);
+		assert.match(plain(afterModelSwitch[1]!), /^0% of 1\.0M$/);
 
 		// Switching thinking level on startup must also immediately update.
 		activeThinkingLevel = "medium";
