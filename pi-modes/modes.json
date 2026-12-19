@@ -1,9 +1,37 @@
 {
   "default": "minimal",
   "modes": {
-    "minimal": { "description": "Chat without tools or a Pi system prompt", "prompt": "", "tools": [] },
-    "web": { "description": "Search and read the web", "extends": "minimal", "tools": ["web_search", "fetch_content", "get_search_content"] },
-    "plan": { "description": "Inspect files and develop a plan", "extends": "web", "promptFile": "prompts/plan.md", "tools": ["read", "grep", "find", "ls"] },
-    "code": { "description": "Use Pi's native prompt and tools", "prompt": "native", "tools": "native" }
+    "minimal": {
+      "description": "Chat without tools or a Pi system prompt",
+      "prompt": "",
+      "tools": []
+    },
+    "web": {
+      "description": "Search and read the web",
+      "prompt": "",
+      "tools": [
+        "web_search",
+        "fetch_content",
+        "get_search_content"
+      ]
+    },
+    "plan": {
+      "description": "Inspect files and develop a plan",
+      "promptFile": "prompts/plan.md",
+      "tools": [
+        "web_search",
+        "fetch_content",
+        "get_search_content",
+        "read",
+        "grep",
+        "find",
+        "ls"
+      ]
+    },
+    "code": {
+      "description": "Use Pi's native prompt and tools",
+      "prompt": "native",
+      "tools": "native"
+    }
   }
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig } from '../src/config.ts';
@@ -35,7 +35,7 @@ test('minimal overrides dynamic activation and blocks indirect execution', t => 
   assert.deepEqual(s.tools(), []);
   assert.equal(s.handlers.tool_call({ toolName: 'codemode' }).block, true);
 });
-test('inheritance, native restoration and first-run lock across resume', async t => {
+test('explicit tool lists, native restoration and first-run lock across resume', async t => {
   const s = setup(t);
   await s.select('web');
   assert.deepEqual(s.tools(), ['web_search', 'fetch_content', 'get_search_content']);
@@ -58,8 +58,13 @@ test('existing conversations stay native and locked', async t => {
   assert.deepEqual(s.tools(), ['bash', 'read']);
   assert.equal(s.run(), undefined);
 });
-test('rejects cyclic inheritance without overwriting user config', t => {
+test('changing web does not change plan', t => {
   const { dir } = setup(t);
-  writeFileSync(join(dir, 'modes.json'), JSON.stringify({ default: 'a', modes: { a: { extends: 'a' } } }));
-  assert.throws(() => loadConfig(dir), /circular/);
+  const file = join(dir, 'modes.json');
+  const config = JSON.parse(readFileSync(file, 'utf8'));
+  config.modes.web.tools = [];
+  writeFileSync(file, JSON.stringify(config));
+  const { modes } = loadConfig(dir);
+  assert.deepEqual(modes.get('web').tools, []);
+  assert.ok(modes.get('plan').tools.includes('web_search'));
 });
