@@ -1,4 +1,6 @@
-/** Compact Claude-style user turns: accent prompt on a theme-aware background.
+/**
+ * Claude-style user turns: a quiet `❯ ` in the left gutter, then the message itself on the
+ * plain canvas — no shaded slab, no bold slab of color competing with the reply.
  * Keep Pi's Markdown transformations and OSC 133 prompt boundaries intact.
  */
 
@@ -57,7 +59,7 @@ export function formatUserMessageLines(
 	lines: string[],
 	outputPad: number,
 	width: number,
-	accent: (text: string) => string,
+	dim: (text: string) => string,
 ): string[] {
 	if (lines.length === 0) return lines;
 	const gutter = promptWidth(outputPad, width);
@@ -66,7 +68,7 @@ export function formatUserMessageLines(
 	const rows = lines.flatMap((line) => visibleWidth(line) > available ? wrapTextWithAnsi(line, available) : [line]);
 	const firstContent = rows.findIndex(hasVisibleText);
 	return rows.map((line, index) => {
-		const prefix = gutter && index === firstContent ? continuation.slice(PROMPT_COLUMNS) + accent(PROMPT_PREFIX) : continuation;
+		const prefix = gutter && index === firstContent ? continuation.slice(PROMPT_COLUMNS) + dim(PROMPT_PREFIX) : continuation;
 		return prefix + line;
 	});
 }
@@ -157,8 +159,8 @@ export function installUserMessageStyle(getEnabled: () => boolean): UserMessageH
 
 			const theme = patch.theme;
 			const lines = formatUserMessageLines(rawLines, outputPad, safeWidth, (text) =>
-				theme ? theme.fg("accent", theme.bold(text)) : text,
-			).map((line) => theme ? theme.bg("userMessageBg", line) : line);
+				theme ? theme.fg("dim", text) : text,
+			);
 			lines[0] = `${OSC133_ZONE_START}${lines[0]}`;
 			lines[lines.length - 1] = `${OSC133_ZONE_END}${OSC133_ZONE_FINAL}${lines[lines.length - 1]}`;
 			return lines;

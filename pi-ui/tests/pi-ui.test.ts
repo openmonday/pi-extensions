@@ -742,13 +742,10 @@ test("tool grouping automatically folds consecutive non-diff tools into a minima
 	}
 });
 
-test("user turns use a compact shaded background and accent prompt without changing assistant Markdown", () => {
+test("user turns use a quiet gutter prompt without a background slab or changing assistant Markdown", () => {
 	initTheme();
 	const theme = themeSpy();
-	theme.bg = (color, text) => {
-		assert.equal(color, "userMessageBg");
-		return `\x1b[48;5;236m${text}\x1b[49m`;
-	};
+	theme.bg = (_color, text) => `\x1b[48;5;236m${text}\x1b[49m`;
 	const formatted = formatUserMessageLines(["hello world", "second line"], 1, 40, (t) => t);
 	assert.deepEqual(formatted, [" ❯ hello world", "   second line"]);
 	assert.deepEqual(formatUserMessageLines(["abcdefZ"], 1, 8, (t) => t), [" ❯ abcde", "   fZ"]);
@@ -765,8 +762,9 @@ test("user turns use a compact shaded background and accent prompt without chang
 		const clean = raw.map((l) => l.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*\x07)/g, "").trimEnd());
 		assert.equal(clean[0], " ❯ first line");
 		assert.equal(clean.at(-1), "   second line");
-		assert.ok(raw.every((l) => l.includes("\x1b[48;5;236m")));
-		assert.ok(theme.calls.includes("accent"));
+		assert.ok(!raw.some((l) => l.includes("\x1b[48;5;236m")), "no background fill slab");
+		assert.ok(theme.calls.includes("dim"));
+		assert.ok(!theme.calls.includes("accent"));
 		const text = "abcdefghij中文Z";
 		const message = new UserMessageComponent(text, undefined, 1);
 		for (const width of [5, 9, 12, 18]) {
@@ -806,14 +804,14 @@ test("footer groups by question and degrades without cutting words", () => {
 	assert.match(wide[0]!, /^~\/projects\/agent\/pi-extensions\s+main\s+claude-opus-5-5 · medium$/);
 	// Stats row: tokens, gauge, cost, cache hit rate.
 	assert.match(wide[1]!, /↑187 ↓153k/);
-	assert.match(wide[1]!, /context 29% · 1\.0M/);
+	assert.match(wide[1]!, /▰▰▱▱▱▱▱▱ 29% of 1\.0M/);
 	assert.match(wide[1]!, /\$2\.99/);
 	assert.match(wide[1]!, /cache 94%/);
 
 	// Narrow: the model and branch drop before anything is truncated.
 	// Wide: cost and cache drop, gauge and tokens survive.
 	const narrow = renderFooter(info, stats, 46, theme as never).map(plain);
-	assert.match(narrow[1]!, /context 29% · 1\.0M/);
+	assert.match(narrow[1]!, /▰▰▱▱▱▱▱▱ 29% of 1\.0M/);
 	assert.doesNotMatch(narrow[1]!, /cache/);
 
 	const trans = { ...info, statuses: ["⇄ zh-Hans"] };
@@ -823,7 +821,7 @@ test("footer groups by question and degrades without cutting words", () => {
 	for (let width = 1; width <= 80; width++) {
 		assert.ok(visibleWidth(renderFooter(trans, stats, width, theme as never)[1]!) <= width);
 	}
-	assert.equal(plain(contextGauge(0, 272_000, theme as never)), "context 0% · 272k");
+	assert.equal(plain(contextGauge(0, 272_000, theme as never)), "▱▱▱▱▱▱▱▱ 0% of 272k");
 
 	// A fresh session omits zero values instead of printing them.
 	const fresh = renderFooter(
@@ -873,7 +871,7 @@ test("footer component refreshes model, thinking level, and context window immed
 	try {
 		const initial = footer.render(100);
 		assert.match(plain(initial[0]!), /claude-sonnet-4-5 · high$/);
-		assert.match(plain(initial[1]!), /context 0% · 200k/);
+		assert.match(plain(initial[1]!), /▱▱▱▱▱▱▱▱ 0% of 200k/);
 
 		// Unchanged state hits the cache.
 		assert.equal(footer.render(100), initial);
@@ -882,7 +880,7 @@ test("footer component refreshes model, thinking level, and context window immed
 		activeModel = { id: "claude-opus-4-6", contextWindow: 1_000_000 };
 		const afterModelSwitch = footer.render(100);
 		assert.match(plain(afterModelSwitch[0]!), /claude-opus-4-6 · high$/);
-		assert.match(plain(afterModelSwitch[1]!), /context 0% · 1\.0M/);
+		assert.match(plain(afterModelSwitch[1]!), /▱▱▱▱▱▱▱▱ 0% of 1\.0M/);
 
 		// Switching thinking level on startup must also immediately update.
 		activeThinkingLevel = "medium";
