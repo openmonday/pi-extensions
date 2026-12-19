@@ -15,7 +15,7 @@ function setup(t, entries = [], overrides = {}) {
   const state = { thinking: 'low', warnings: [] };
   let tools = ['bash', 'read'];
   const ctx = { sessionManager: { getEntries: () => entries }, isIdle: () => true,
-    modelRegistry: { find: (provider, id) => provider === 'test' ? { provider, id } : undefined },
+    modelRegistry: { find: (provider, id) => ['test', 'TokenFlux · Gemini'].includes(provider) ? { provider, id } : undefined },
     ui: { setStatus(_, value) { state.status = value; }, notify(message) { state.warnings.push(message); } } };
   registerModes({
     on: (event, fn) => handlers[event] = fn,
@@ -77,7 +77,7 @@ test('changing web does not change plan', t => {
 });
 
 test('Shift+Tab applies model before thinking, preserves nested IDs and respects lock', async t => {
-  const overrides = { minimal: { thinkingLevel: 'off' }, web: { model: 'test/org/model', thinkingLevel: 'high' } };
+  const overrides = { minimal: { model: undefined, thinkingLevel: 'off' }, web: { model: 'test/org/model', thinkingLevel: 'high' } };
   const s = setup(t, [], overrides);
   await s.ready;
   assert.equal(s.state.thinking, 'off');
@@ -96,7 +96,7 @@ test('Shift+Tab applies model before thinking, preserves nested IDs and respects
 });
 
 test('unknown model cancels selection without changing tools or thinking', async t => {
-  const s = setup(t, [], { code: { model: 'unknown/id', thinkingLevel: 'high' } });
+  const s = setup(t, [], { minimal: { model: undefined, thinkingLevel: undefined }, code: { model: 'unknown/id', thinkingLevel: 'high' } });
   await s.select('code');
   assert.deepEqual(s.tools(), []);
   assert.equal(s.state.thinking, 'low');
@@ -121,4 +121,17 @@ test('mode config validates model and thinkingLevel', t => {
   assert.throws(read, /Invalid thinkingLevel/);
   mode.model = 'missing-provider';
   assert.throws(read, /Invalid model/);
+});
+
+test('minimal and web default to TokenFlux Gemini with medium thinking', async t => {
+  const s = setup(t);
+  await s.ready;
+  const expected = { provider: 'TokenFlux · Gemini', id: 'gemini-4-hydrogen' };
+  assert.deepEqual(s.ctx.model, expected);
+  assert.equal(s.state.thinking, 'medium');
+  s.ctx.model = undefined;
+  s.state.thinking = 'low';
+  await s.select('web');
+  assert.deepEqual(s.ctx.model, expected);
+  assert.equal(s.state.thinking, 'medium');
 });

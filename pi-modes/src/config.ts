@@ -25,7 +25,7 @@ export function loadConfig(dir: string) {
     if (spec.promptFile && spec.prompt !== undefined) throw new Error(`Conflicting prompts for ${name}`);
     const prompt = spec.promptFile ? readFileSync(join(dir, spec.promptFile), 'utf8') : spec.prompt;
     if (prompt !== undefined && typeof prompt !== 'string') throw new Error(`Invalid prompt for ${name}`);
-    if (spec.model !== undefined && (typeof spec.model !== 'string' || !/^[^/\s]+\/\S+$/.test(spec.model)))
+    if (spec.model !== undefined && (typeof spec.model !== 'string' || !/^[^/\s](?:[^/]*[^/\s])?\/\S+$/.test(spec.model)))
       throw new Error(`Invalid model for ${name}: expected provider/model-id`);
     if (spec.thinkingLevel !== undefined && !levels.includes(spec.thinkingLevel))
       throw new Error(`Invalid thinkingLevel for ${name}`);

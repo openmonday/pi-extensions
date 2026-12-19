@@ -4,11 +4,15 @@
     "minimal": {
       "description": "Chat without tools or a Pi system prompt",
       "prompt": "",
+      "model": "TokenFlux · Gemini/gemini-4-hydrogen",
+      "thinkingLevel": "medium",
       "tools": []
     },
     "web": {
       "description": "Search and read the web",
       "prompt": "",
+      "model": "TokenFlux · Gemini/gemini-4-hydrogen",
+      "thinkingLevel": "medium",
       "tools": [
         "web_search",
         "fetch_content",
