@@ -11,8 +11,8 @@
  *    └ ✓ Bash npm --prefix pi-ui test · 1.2s
  *
  * `edit`, `write`, and `apply_patch` stay standalone so their rich diff cards
- * remain immediately visible. Clicking the group or pressing `Ctrl+O` toggles
- * expansion cleanly via Pi's native `handleMouse` and `setExpanded` protocols.
+ * remain immediately visible. Click a tool title to toggle only that tool.
+ * The group header and `Ctrl+O` still toggle the whole group.
  */
 
 import {
@@ -326,7 +326,7 @@ function scheduleAnimation(patch: GroupingPatch): void {
  * Implements `setExpanded` (for `Ctrl+O`) and `handleMouse` (for native Pi clicks).
  */
 export class ToolGroupComponent extends Container {
-	private _expanded = false;
+	private readonly titleRows = new Map<number, ToolLike>();
 	private readonly patch: GroupingPatch;
 
 	constructor(patch: GroupingPatch) {
@@ -336,13 +336,13 @@ export class ToolGroupComponent extends Container {
 	}
 
 	get expanded(): boolean {
-		return this._expanded;
+		return this.children.length > 0 && (this.children as ToolLike[]).every((tool) => tool.expanded);
 	}
 
 	addTool(tool: ToolLike): void {
+		if (this.children.length >= 2 && this.expanded) tool.setExpanded?.(true);
 		this.children.push(tool);
 		tool[PARENT_KEY] = this;
-		if (this._expanded) tool.setExpanded?.(true);
 		this.invalidate();
 	}
 
@@ -361,7 +361,6 @@ export class ToolGroupComponent extends Container {
 	}
 
 	setExpanded(expanded: boolean): void {
-		this._expanded = expanded;
 		for (const tool of this.children as ToolLike[]) {
 			tool.setExpanded?.(expanded);
 		}
@@ -370,8 +369,14 @@ export class ToolGroupComponent extends Container {
 
 	override handleMouse(event: TuiMouseEvent): MouseDispatchResult {
 		if (event.type !== "click" || event.button !== "left") return undefined;
-		if (event.y === 0) return undefined; // leading spacer row
-		this.setExpanded(!this._expanded);
+		if (event.y === 1) {
+			this.setExpanded(!this.expanded);
+		} else {
+			const tool = this.titleRows.get(event.y);
+			if (!tool || !this.children.includes(tool)) return undefined;
+			tool.setExpanded?.(!tool.expanded);
+			this.invalidate();
+		}
 		const ui = (this.children as ToolLike[]).find((t) => typeof t.ui?.requestRender === "function")?.ui;
 		ui?.requestRender?.();
 		return {
@@ -417,7 +422,7 @@ export class ToolGroupComponent extends Container {
 
 		const countText = summarizeGroupCounts(counts, theme);
 		const duration = totalDurationText(tools, counts.pending, theme);
-		const hint = theme.fg("dim", this._expanded ? " · click to collapse" : " · click to expand");
+		const hint = theme.fg("dim", this.expanded ? " · click to collapse" : " · click to expand");
 		const baseHead = ` ${theme.fg(overallColor, "●")} ${theme.bold(theme.fg("toolTitle", groupLabel))}: ${countText}`;
 		const head =
 			visibleWidth(baseHead) + visibleWidth(duration) + visibleWidth(hint) <= usable
@@ -432,22 +437,7 @@ export class ToolGroupComponent extends Container {
 
 		const lines: string[] = ["", truncateToWidth(`${head}${listText}${hint}`, usable, "")];
 
-		if (!this._expanded) {
-			for (let i = 0; i < tools.length; i++) {
-				const tool = tools[i]!;
-				const st = statuses[i]!;
-				const branch = i === tools.length - 1 ? "└" : "├";
-				const icon = statusIcon(st, Boolean(tool.executionStarted), theme);
-				const prefix = ` ${theme.fg("dim", branch)} ${icon} `;
-				const room = Math.max(8, usable - visibleWidth(prefix));
-				const summary = toolCallSummary(toolNameOf(tool), tool.args, tool.cwd);
-				const tail = collapsedTail(tool, st, theme);
-				const body = renderToolTitle(summary, room, theme, tail);
-				lines.push(truncateToWidth(`${prefix}${body}`, usable, ""));
-			}
-			return lines;
-		}
-
+		this.titleRows.clear();
 		const innerWidth = Math.max(12, usable - 4);
 		for (let i = 0; i < tools.length; i++) {
 			const tool = tools[i]!;
@@ -456,6 +446,16 @@ export class ToolGroupComponent extends Container {
 			const branch = last ? "└" : "├";
 			const cont = last ? "   " : ` ${theme.fg("dim", "│")} `;
 			const icon = statusIcon(st, Boolean(tool.executionStarted), theme);
+			this.titleRows.set(lines.length, tool);
+			if (!tool.expanded) {
+				const prefix = ` ${theme.fg("dim", branch)} ${icon} `;
+				const room = Math.max(8, usable - visibleWidth(prefix));
+				const summary = toolCallSummary(toolNameOf(tool), tool.args, tool.cwd);
+				const tail = collapsedTail(tool, st, theme);
+				const body = renderToolTitle(summary, room, theme, tail);
+				lines.push(truncateToWidth(`${prefix}${body}`, usable, ""));
+				continue;
+			}
 			const rows = expandedChildRows(tool, innerWidth, theme);
 			for (let r = 0; r < rows.length; r++) {
 				const lead = r === 0 ? ` ${theme.fg("dim", branch)} ${icon} ` : cont;
@@ -518,7 +518,6 @@ function maybeGroup(patch: GroupingPatch, parent: Container, component: unknown)
 	}
 	if (prior && isGroupableTool(prior.child)) {
 		const group = new ToolGroupComponent(patch);
-		if (prior.child.expanded && component.expanded) group.setExpanded(true);
 		group.addTool(prior.child);
 		group.addTool(component);
 		(group as unknown as { [PARENT_KEY]?: Container })[PARENT_KEY] = parent;
