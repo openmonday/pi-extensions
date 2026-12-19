@@ -2,7 +2,7 @@
  * Two line footer: where you are, what it costs.
  *
  *   ~/projects/agent/pi-extensions  main              claude-opus-5-5 · medium
- *   29% of 1.0M   ▪ code   $4.00   cache 98%
+ *   29% of 1.0M   $4.00   cache 98%                           code
  *
  * Design rules (why it is quieter than one row of telemetry):
  * - Group by question, not by data source: identity on line 1, running state and cost on line 2.
@@ -82,13 +82,12 @@ export function contextGauge(used: number, window: number, theme: Theme): string
 }
 
 const ANSI_RE = /\x1b\[/;
-const MODE_STATUS_RE = /^([◆◇])\s*(.+)$/;
+const MODE_STATUS_RE = /^([◆◇])\s+([\w-]+)$/;
 
 /**
  * Normalize extension status text into the footer's quiet palette.
  * Already-styled statuses (containing ANSI escapes) pass through untouched; plain mode
- * markers (`◆ code` / `◇ code`) use crisp single-cell pips so they never crowd the label
- * or clash in unstyled foreground.
+ * markers (including legacy diamonds) use Nerd Font lock icons.
  */
 export function formatStatus(status: string, theme: Theme): string {
 	const trimmed = status.trim();
@@ -96,10 +95,10 @@ export function formatStatus(status: string, theme: Theme): string {
 	if (ANSI_RE.test(trimmed)) return status;
 	const mode = MODE_STATUS_RE.exec(trimmed);
 	if (mode) {
-		const locked = mode[1] === "◆";
+		const locked = mode[1] === "◆" || mode[1] === "";
 		const name = mode[2]!.trim();
 		if (!name) return "";
-		const marker = locked ? theme.fg("accent", "▪") : theme.fg("dim", "▫");
+		const marker = locked ? theme.fg("accent", "") : theme.fg("dim", "");
 		return `${marker} ${theme.fg("muted", name)}`;
 	}
 	return theme.fg("muted", trimmed);
@@ -176,7 +175,9 @@ export function renderStatsRow(info: FooterInfo, stats: FooterStats, width: numb
 	const cost = stats.cost > 0 ? theme.fg(costColor(stats.cost), `$${stats.cost.toFixed(2)}`) : "";
 	const hit = cacheHitRate(stats);
 	const cache = hit === null ? "" : `${theme.fg("dim", "cache")} ${theme.fg("muted", `${hit}%`)}`;
-	const statuses = info.statuses.map((status) => formatStatus(status, theme)).filter(Boolean);
+	const mode = info.statuses.find((status) => MODE_STATUS_RE.test(status.trim()));
+	const right = mode ? formatStatus(mode, theme) : "";
+	const statuses = info.statuses.filter((status) => status !== mode).map((status) => formatStatus(status, theme)).filter(Boolean);
 
 	// Context usage is the floor; if even the full label does not fit, shrink it to the percent.
 	let primary = gauge;
@@ -187,15 +188,17 @@ export function renderStatsRow(info: FooterInfo, stats: FooterStats, width: numb
 		primary = theme.fg(contextColor(ratio), short);
 	}
 	const base = visibleWidth(primary) <= width ? [primary] : [];
+	const reserve = right && visibleWidth(primary) + 2 + visibleWidth(right) <= width ? visibleWidth(right) + 2 : 0;
 	// Add the rest only while the row still fits, in the order a reader would drop them.
 	const fitting: string[] = [];
 	for (const group of [...statuses, cost, cache]) {
 		if (!group) continue;
 		const next = [...base, ...fitting, group];
-		if (visibleWidth(joinGroups(next, "   ", theme)) > width) continue;
+		if (visibleWidth(joinGroups(next, "   ", theme)) > width - reserve) continue;
 		fitting.push(group);
 	}
-	return joinGroups([...base, ...fitting], "   ", theme);
+	const left = joinGroups([...base, ...fitting], "   ", theme);
+	return reserve ? left + " ".repeat(width - visibleWidth(left) - visibleWidth(right)) + right : left;
 }
 
 /** Both rows, ready for the footer component. */

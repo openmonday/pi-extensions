@@ -2,8 +2,9 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export type Mode = { description: string; prompt?: string; tools?: string[] };
-type Spec = { description?: string; prompt?: string; promptFile?: string; tools?: string[] | 'native' };
+const levels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type Mode = { model?: string; thinkingLevel?: typeof levels[number]; description: string; prompt?: string; tools?: string[] };
+type Spec = Pick<Mode, 'model' | 'thinkingLevel'> & { description?: string; prompt?: string; promptFile?: string; tools?: string[] | 'native' };
 
 export function loadConfig(dir: string) {
   for (const file of ['modes.json', 'prompts/plan.md']) {
@@ -24,7 +25,13 @@ export function loadConfig(dir: string) {
     if (spec.promptFile && spec.prompt !== undefined) throw new Error(`Conflicting prompts for ${name}`);
     const prompt = spec.promptFile ? readFileSync(join(dir, spec.promptFile), 'utf8') : spec.prompt;
     if (prompt !== undefined && typeof prompt !== 'string') throw new Error(`Invalid prompt for ${name}`);
+    if (spec.model !== undefined && (typeof spec.model !== 'string' || !/^[^/\s]+\/\S+$/.test(spec.model)))
+      throw new Error(`Invalid model for ${name}: expected provider/model-id`);
+    if (spec.thinkingLevel !== undefined && !levels.includes(spec.thinkingLevel))
+      throw new Error(`Invalid thinkingLevel for ${name}`);
     modes.set(name, {
+      model: spec.model,
+      thinkingLevel: spec.thinkingLevel,
       description: spec.description ?? name,
       prompt: spec.prompt === 'native' ? undefined : prompt ?? '',
       tools: tools === 'native' ? undefined : [...new Set(tools)],

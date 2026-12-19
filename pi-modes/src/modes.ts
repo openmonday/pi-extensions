@@ -9,7 +9,7 @@ export function registerModes(pi: ExtensionAPI, { modes, initial }: { modes: Map
   let mode = modes.get(name)!;
   let locked = false;
   let original: string[] = [];
-  const status = (ctx: ExtensionContext) => ctx.ui.setStatus(key, `${locked ? '◆' : '◇'} ${name}`);
+  const status = (ctx: ExtensionContext) => ctx.ui.setStatus(key, `${locked ? '' : ''} ${name}`);
   function apply(ctx: ExtensionContext, warn = false) {
     if (mode.tools) {
       const available = new Set(pi.getAllTools().map(t => t.name));
@@ -20,7 +20,35 @@ export function registerModes(pi: ExtensionAPI, { modes, initial }: { modes: Map
     status(ctx);
   }
   function save() { pi.appendEntry(key, { name, locked }); }
-  pi.on('session_start', (_, ctx) => {
+  async function applyModel(ctx: ExtensionContext, next: Mode) {
+    if (next.model) {
+      const slash = next.model.indexOf('/');
+      const model = ctx.modelRegistry.find(next.model.slice(0, slash), next.model.slice(slash + 1));
+      if (!model) {
+        ctx.ui.notify(`Unknown model: ${next.model}`, 'error');
+        return false;
+      }
+      if (ctx.model?.provider !== model.provider || ctx.model.id !== model.id) {
+        try {
+          if (!await pi.setModel(model)) {
+            ctx.ui.notify(`No configured credentials for ${next.model}`, 'error');
+            return false;
+          }
+        } catch (error) {
+          ctx.ui.notify(`Cannot switch to ${next.model}: ${error}`, 'error');
+          return false;
+        }
+      }
+    }
+    if (next.thinkingLevel !== undefined) {
+      pi.setThinkingLevel(next.thinkingLevel);
+      const actual = pi.getThinkingLevel();
+      if (actual !== next.thinkingLevel)
+        ctx.ui.notify(`Thinking level ${next.thinkingLevel} unavailable; using ${actual}.`, 'warning');
+    }
+    return true;
+  }
+  pi.on('session_start', async (_, ctx) => {
     original = [...pi.getActiveTools()];
     const entries = ctx.sessionManager.getEntries();
     const entry = entries.findLast(e => e.type === 'custom' && e.customType === key);
@@ -31,6 +59,7 @@ export function registerModes(pi: ExtensionAPI, { modes, initial }: { modes: Map
     mode = !saved && locked ? native : modes.get(name) ?? { description: 'Missing mode', prompt: '', tools: [] };
     if (saved && !modes.has(name)) ctx.ui.notify(`Missing mode ${name}; tools disabled. Restore its configuration and /reload.`, 'error');
     apply(ctx, true);
+    await applyModel(ctx, mode);
   });
   pi.on('session_tree', (_, ctx) => apply(ctx));
   pi.on('before_agent_start', (event, ctx) => {
@@ -46,6 +75,7 @@ export function registerModes(pi: ExtensionAPI, { modes, initial }: { modes: Map
     if (mode.tools && !mode.tools.includes(event.toolName))
       return { block: true, reason: `${event.toolName} is disabled in ${name} mode.` };
   });
+  let switching = false;
   async function select(ctx: ExtensionContext, choice?: string) {
     const blocked = () => {
       if (!locked && ctx.isIdle()) return false;
@@ -61,6 +91,13 @@ export function registerModes(pi: ExtensionAPI, { modes, initial }: { modes: Map
     }
     const next = modes.get(choice);
     if (!next) return ctx.ui.notify(`Choose one of: ${[...modes.keys()].join(', ')}`, 'error');
+    if (switching) return;
+    switching = true;
+    try {
+      if (!await applyModel(ctx, next) || blocked()) return;
+    } finally {
+      switching = false;
+    }
     if (!next.tools && mode.tools) pi.setActiveTools(original);
     name = choice;
     mode = next;
@@ -71,7 +108,7 @@ export function registerModes(pi: ExtensionAPI, { modes, initial }: { modes: Map
     description: 'Choose a mode before the first message',
     handler: (args, ctx) => select(ctx, args.trim()),
   });
-  pi.registerShortcut('ctrl+shift+m', {
+  pi.registerShortcut('shift+tab', {
     description: 'Cycle session mode',
     handler: ctx => {
       const names = [...modes.keys()];

@@ -6,24 +6,31 @@ import { join } from 'node:path';
 import { loadConfig } from '../src/config.ts';
 import { registerModes } from '../src/modes.ts';
 
-function setup(t, entries = []) {
+function setup(t, entries = [], overrides = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'pi-modes-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const config = loadConfig(dir);
+  for (const [id, props] of Object.entries(overrides)) Object.assign(config.modes.get(id), props);
   const handlers = {};
+  const state = { thinking: 'low', warnings: [] };
   let tools = ['bash', 'read'];
   const ctx = { sessionManager: { getEntries: () => entries }, isIdle: () => true,
-    ui: { setStatus() {}, notify() {} } };
+    modelRegistry: { find: (provider, id) => provider === 'test' ? { provider, id } : undefined },
+    ui: { setStatus(_, value) { state.status = value; }, notify(message) { state.warnings.push(message); } } };
   registerModes({
     on: (event, fn) => handlers[event] = fn,
     registerCommand: (_, cmd) => handlers.select = cmd.handler,
-    registerShortcut() {}, getActiveTools: () => tools,
+    registerShortcut(key, shortcut) { handlers[key] = shortcut.handler; },
+    async setModel(model) { ctx.model = model; state.thinking = 'medium'; return true; },
+    getThinkingLevel: () => state.thinking,
+    setThinkingLevel(level) { state.thinking = level; },
+    getActiveTools: () => tools,
     setActiveTools: names => tools = names,
     getAllTools: () => [...config.modes.get('plan').tools, 'bash'].map(name => ({ name })),
     appendEntry: (customType, data) => entries.push({ type: 'custom', customType, data }),
   }, config);
-  handlers.session_start({}, ctx);
-  return { handlers, dir, entries, tools: () => tools, select: name => handlers.select(name, ctx),
+  const ready = handlers.session_start({}, ctx);
+  return { handlers, dir, entries, ready, ctx, state, tools: () => tools, select: name => handlers.select(name, ctx),
     run: () => handlers.before_agent_start({ systemPromptOptions: {} }, ctx) };
 }
 
@@ -67,4 +74,51 @@ test('changing web does not change plan', t => {
   const { modes } = loadConfig(dir);
   assert.deepEqual(modes.get('web').tools, []);
   assert.ok(modes.get('plan').tools.includes('web_search'));
+});
+
+test('Shift+Tab applies model before thinking, preserves nested IDs and respects lock', async t => {
+  const overrides = { minimal: { thinkingLevel: 'off' }, web: { model: 'test/org/model', thinkingLevel: 'high' } };
+  const s = setup(t, [], overrides);
+  await s.ready;
+  assert.equal(s.state.thinking, 'off');
+  await s.handlers['shift+tab'](s.ctx);
+  assert.deepEqual(s.ctx.model, { provider: 'test', id: 'org/model' });
+  assert.equal(s.state.thinking, 'high');
+  assert.equal(s.state.status, ' web');
+  s.run();
+  await s.select('minimal');
+  assert.equal(s.state.status, ' web');
+  assert.equal(s.state.thinking, 'high');
+  const resumed = setup(t, s.entries, overrides);
+  await resumed.ready;
+  assert.deepEqual(resumed.ctx.model, s.ctx.model);
+  assert.equal(resumed.state.thinking, 'high');
+});
+
+test('unknown model cancels selection without changing tools or thinking', async t => {
+  const s = setup(t, [], { code: { model: 'unknown/id', thinkingLevel: 'high' } });
+  await s.select('code');
+  assert.deepEqual(s.tools(), []);
+  assert.equal(s.state.thinking, 'low');
+  assert.match(s.state.warnings.at(-1), /Unknown model/);
+  assert.equal(s.entries.length, 0);
+});
+
+test('mode config validates model and thinkingLevel', t => {
+  const { dir } = setup(t);
+  const file = join(dir, 'modes.json');
+  const config = JSON.parse(readFileSync(file, 'utf8'));
+  const mode = config.modes.web;
+  mode.model = 'test/id';
+  mode.thinkingLevel = 'high';
+  const read = () => {
+    writeFileSync(file, JSON.stringify(config));
+    return loadConfig(dir).modes.get('web');
+  };
+  assert.equal(read().model, mode.model);
+  assert.equal(read().thinkingLevel, 'high');
+  mode.thinkingLevel = 'extreme';
+  assert.throws(read, /Invalid thinkingLevel/);
+  mode.model = 'missing-provider';
+  assert.throws(read, /Invalid model/);
 });
