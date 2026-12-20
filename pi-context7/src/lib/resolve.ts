@@ -46,7 +46,7 @@ export function rankResults(results: SearchResult[], libraryName: string): Searc
       nameScore(b, libraryName) - nameScore(a, libraryName) ||
       num(b.trustScore) - num(a.trustScore) ||
       num(b.totalSnippets) - num(a.totalSnippets) ||
-      num(b.benchmarkScore) - num(a.benchmarkScore)
+      num(b.benchmarkScore) - num(a.benchmarkScore),
   );
 }
 

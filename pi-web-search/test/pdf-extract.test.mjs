@@ -93,7 +93,7 @@ test("extractPDFToMarkdown preserves caller cancellation without local fallback"
 	assert.doesNotMatch(child.stdout, /Hello PDF/);
 });
 
-test("extractPDFToMarkdown passes PDF.js errors-only verbosity", () => {
+test("extractPDFToMarkdown silences PDF.js warnings and releases the loading task", () => {
 	const loaderDir = mkdtempSync(join(tmpdir(), "pi-web-search-pdf-loader-"));
 	const loaderPath = join(loaderDir, "unpdf-loader.mjs");
 	writeFileSync(loaderPath, buildUnpdfLoader());
@@ -116,8 +116,9 @@ test("extractPDFToMarkdown passes PDF.js errors-only verbosity", () => {
 				errorSummary(child.stderr),
 		);
 
-		const options = JSON.parse(child.stdout.trim().split("\n").at(-1));
-		assert.equal(options.verbosity, 0);
+		const { verbosity, destroyed } = JSON.parse(child.stdout.trim().split("\n").at(-1));
+		assert.equal(verbosity, 0);
+		assert.equal(destroyed, true);
 	} finally {
 		rmSync(loaderDir, { recursive: true, force: true });
 	}
@@ -153,9 +154,10 @@ function buildUnpdfLoader() {
           shortCircuit: true,
           source:
             "import * as unpdf from " + JSON.stringify(unpdfUrl) + ";" +
-            "export const getDocumentProxy = (...args) => {" +
-            "  globalThis.__piWebSearchUnpdfOptions = args[1];" +
-            "  return unpdf.getDocumentProxy(...args);" +
+            "export const getDocumentProxy = async (...args) => {" +
+            "  const pdf = await unpdf.getDocumentProxy(...args);" +
+            "  globalThis.__piWebSearchUnpdf = { verbosity: args[1].verbosity, task: pdf.loadingTask };" +
+            "  return pdf;" +
             "};",
         };
       }
@@ -336,7 +338,10 @@ function buildChildScript(
         throw new Error("Returned PDF Markdown must match the saved file");
       }
       console.log(saved);
-      ${printOptions ? "console.log(JSON.stringify(globalThis.__piWebSearchUnpdfOptions));" : ""}
+      ${printOptions ? `
+        const { verbosity, task } = globalThis.__piWebSearchUnpdf;
+        console.log(JSON.stringify({ verbosity, destroyed: task.destroyed }));
+      ` : ""}
     }
 
   `;

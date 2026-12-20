@@ -73,7 +73,7 @@ function closePendingToolCallsInSession(sessionManager: SessionManager): void {
   }
 
   const lastEntry = idx >= 0 ? branch[idx] : undefined;
-  if (!lastEntry || lastEntry.type !== "message" || lastEntry.message.role !== "assistant") {
+  if (lastEntry?.type !== "message" || lastEntry.message.role !== "assistant") {
     return;
   }
 

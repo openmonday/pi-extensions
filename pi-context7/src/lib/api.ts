@@ -77,7 +77,11 @@ export async function request(url: URL, signal?: AbortSignal): Promise<FetchOutc
   };
 }
 
-export async function searchLibraries(query: string, libraryName: string, signal?: AbortSignal): Promise<SearchResponse> {
+export async function searchLibraries(
+  query: string,
+  libraryName: string,
+  signal?: AbortSignal,
+): Promise<SearchResponse> {
   const url = new URL(`${BASE_URL}/v2/libs/search`);
   url.searchParams.set("query", query);
   url.searchParams.set("libraryName", libraryName);

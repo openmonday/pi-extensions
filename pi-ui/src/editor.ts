@@ -150,7 +150,7 @@ export function decorateEditor<T extends EditorComponent>(editor: T, enabled = t
 	}
 
 	const original = target.render.bind(target);
-	target.render = (width: number): string[] => {
+	target.render = (width) => {
 		const lines = original(width);
 		if (width < 2 * PROMPT_COLUMNS + 1 || lines.length < 3) return lines;
 		const first = lines[1]!;

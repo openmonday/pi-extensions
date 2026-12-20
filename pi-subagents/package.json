@@ -40,16 +40,15 @@
     "node": ">=22"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.8",
-    "@earendil-works/pi-ai": "1.5.2",
-    "@earendil-works/pi-coding-agent": "1.5.2",
-    "@earendil-works/pi-tui": "1.5.2",
-    "@types/node": "^26.6.6",
-    "@typescript/typescript6": "^6.0.2",
-    "rumdl": "0.3.4",
-    "typebox": "^1.4.7",
-    "typescript": "^7.0.2",
-    "vitest": "^5.1.0"
+    "@biomejs/biome": "^2.6.11",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-tui": "1.10.0",
+    "@types/node": "^26.6.12",
+    "rumdl": "0.4.1",
+    "typebox": "^1.4.10",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
   },
   "pi": {
     "extensions": [

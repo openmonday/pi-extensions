@@ -55,16 +55,10 @@ fn position(
     let Some(monitor) = monitor else {
         return;
     };
-    let scale = monitor.scale_factor();
-    let (left, top, area_width, area_height) = work_area(&monitor);
     let (x, y, width, height, above) = place(
-        anchor.x,
-        anchor.y,
-        left,
-        top,
-        area_width,
-        area_height,
-        scale,
+        anchor,
+        work_area(&monitor),
+        monitor.scale_factor(),
         width,
         height,
     );
@@ -154,12 +148,8 @@ fn work_area(monitor: &tao::monitor::MonitorHandle) -> (f64, f64, f64, f64) {
     fallback
 }
 fn place(
-    ax: f64,
-    ay: f64,
-    left: f64,
-    top: f64,
-    aw: f64,
-    ah: f64,
+    anchor: PhysicalPosition<f64>,
+    (left, top, aw, ah): (f64, f64, f64, f64),
     scale: f64,
     width: f64,
     height: f64,
@@ -168,12 +158,12 @@ fn place(
     let height = height.clamp(140.0, 480.0).min(ah / scale);
     let w = width * scale;
     let h = height * scale;
-    let above = ay - h - 14.0 * scale >= top;
-    let x = (ax - 38.0 * scale).clamp(left, left + aw - w);
+    let above = anchor.y - h - 14.0 * scale >= top;
+    let x = (anchor.x - 38.0 * scale).clamp(left, left + aw - w);
     let y = (if above {
-        ay - h - 14.0 * scale
+        anchor.y - h - 14.0 * scale
     } else {
-        ay + 14.0 * scale
+        anchor.y + 14.0 * scale
     })
     .clamp(top, top + ah - h);
     (x, y, width, height, above)
@@ -318,20 +308,23 @@ mod tests {
     use super::*;
     #[test]
     fn above_and_below() {
-        assert!(place(400., 600., 0., 0., 1920., 1080., 1., 408., 220.).4);
-        let (_, y, _, _, above) = place(400., 20., 0., 0., 1920., 1080., 1., 408., 220.);
+        let area = (0., 0., 1920., 1080.);
+        assert!(place(PhysicalPosition::new(400., 600.), area, 1., 408., 220.).4);
+        let (_, y, _, _, above) = place(PhysicalPosition::new(400., 20.), area, 1., 408., 220.);
         assert!(!above);
         assert_eq!(y, 34.);
     }
     #[test]
     fn negative_monitor_and_scaled_edges() {
-        let (x, y, w, h, _) = place(-1., 700., -1920., 40., 1920., 1000., 2., 560., 480.);
+        let area = (-1920., 40., 1920., 1000.);
+        let (x, y, w, h, _) = place(PhysicalPosition::new(-1., 700.), area, 2., 560., 480.);
         assert!(x >= -1920. && x + w * 2. <= 0.);
         assert!(y >= 40. && y + h * 2. <= 1040.);
     }
     #[test]
     fn tiny_work_area() {
-        let (x, y, w, h, _) = place(10., 10., 0., 0., 200., 100., 1., 560., 480.);
+        let area = (0., 0., 200., 100.);
+        let (x, y, w, h, _) = place(PhysicalPosition::new(10., 10.), area, 1., 560., 480.);
         assert_eq!((x, y, w, h), (0., 0., 200., 100.));
     }
 }

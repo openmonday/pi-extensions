@@ -150,15 +150,11 @@ async function getUnpdf() {
 		promiseTry.shim();
 	}
 
-	const [unpdf, pdfjs] = await Promise.all([
+	const [{ getDocumentProxy }, { VerbosityLevel }] = await Promise.all([
 		import("unpdf"),
 		import("unpdf/pdfjs"),
 	]);
-	const { VerbosityLevel } = pdfjs as typeof pdfjs & {
-		VerbosityLevel: { ERRORS: number };
-	};
-
-	return { getDocumentProxy: unpdf.getDocumentProxy, VerbosityLevel };
+	return { getDocumentProxy, VerbosityLevel };
 }
 
 /**
@@ -266,6 +262,17 @@ export async function extractPDFToMarkdown(
 	const pdf = await getDocumentProxy(new Uint8Array(buffer), {
 		verbosity: VerbosityLevel.ERRORS,
 	});
+	const result = await readLocalPDF(pdf, safeMaxPages, urlTitle).finally(() =>
+		pdf.loadingTask.destroy(),
+	);
+	return writeMarkdownResult({ ...result, outputDir, filename, url });
+}
+
+async function readLocalPDF(
+	pdf: import("unpdf/pdfjs").PDFDocumentProxy,
+	safeMaxPages: number,
+	urlTitle: string,
+) {
 	const metadata = await pdf.getMetadata();
 	const metadataInfo =
 		metadata.info && typeof metadata.info === "object"
@@ -308,17 +315,14 @@ export async function extractPDFToMarkdown(
 		bodyLines.push(pages[i].text);
 	}
 
-	return writeMarkdownResult({
+	return {
 		markdownBody: bodyLines.join("\n"),
 		title,
 		pages: pdf.numPages,
-		outputDir,
-		filename,
-		url,
 		metaAuthor,
 		truncated,
 		pagesToExtract,
-	});
+	};
 }
 
 async function writeMarkdownResult(options: {

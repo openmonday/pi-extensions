@@ -4,7 +4,17 @@ import { isLibraryId, pickBestMatch, rankResults } from "../src/lib/resolve.ts";
 import type { SearchResult } from "../src/lib/types.ts";
 
 function lib(id: string, title: string, extra: Partial<SearchResult> = {}): SearchResult {
-  return { id, title, description: "", branch: "main", lastUpdateDate: "", state: "finalized", totalTokens: 0, totalSnippets: 0, ...extra };
+  return {
+    id,
+    title,
+    description: "",
+    branch: "main",
+    lastUpdateDate: "",
+    state: "finalized",
+    totalTokens: 0,
+    totalSnippets: 0,
+    ...extra,
+  };
 }
 
 test("recognizes Context7 IDs but not names", () => {
@@ -50,6 +60,9 @@ test("does not guess when no result's name matches (jsonc-parser case)", () => {
 });
 
 test("accepts a result whose name extends the requested name", () => {
-  const results = [lib("/other/css", "CSS Tools", { trustScore: 10 }), lib("/tailwindlabs/tailwindcss", "Tailwind CSS")];
+  const results = [
+    lib("/other/css", "CSS Tools", { trustScore: 10 }),
+    lib("/tailwindlabs/tailwindcss", "Tailwind CSS"),
+  ];
   assert.equal(pickBestMatch(results, "tailwind")?.id, "/tailwindlabs/tailwindcss");
 });

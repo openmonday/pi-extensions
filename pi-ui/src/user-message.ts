@@ -37,8 +37,8 @@ type UserMessagePatch = {
 	active: boolean;
 	enabled: () => boolean;
 	theme?: Theme;
-	original: (width: number) => string[];
-	installed: (width: number) => string[];
+	original: Component["render"];
+	installed: Component["render"];
 	dispose: () => void;
 };
 
@@ -56,12 +56,12 @@ function promptWidth(outputPad: number, width: number): number {
 
 /** Add `outputPad` + `❯ ` on the first non-empty line and a matching 2-column hanging indent below. */
 export function formatUserMessageLines(
-	lines: string[],
+	lines: readonly string[],
 	outputPad: number,
 	width: number,
 	dim: (text: string) => string,
 ): string[] {
-	if (lines.length === 0) return lines;
+	if (lines.length === 0) return [];
 	const gutter = promptWidth(outputPad, width);
 	const continuation = " ".repeat(gutter);
 	const available = Math.max(1, width - gutter);
@@ -121,9 +121,7 @@ export function installUserMessageStyle(getEnabled: () => boolean): UserMessageH
 	const previous = g[PATCH_KEY] as UserMessagePatch | undefined;
 	previous?.dispose();
 
-	const prototype = UserMessageComponent.prototype as unknown as {
-		render: (width: number) => string[];
-	};
+	const prototype = UserMessageComponent.prototype;
 	if (typeof prototype?.render !== "function") {
 		return { setTheme() {}, shutdown() {} };
 	}
@@ -133,11 +131,11 @@ export function installUserMessageStyle(getEnabled: () => boolean): UserMessageH
 		active: true,
 		enabled: getEnabled,
 		original,
-		installed: undefined as unknown as (width: number) => string[],
+		installed: original,
 		dispose: () => {},
 	};
 
-	const installed = function (this: unknown, width: number): string[] {
+	const installed = function (this: unknown, width: number) {
 		const self = this as UserMessageLike;
 		const children = self.children ?? [];
 		const onlyMarkdown = children.length === 1 && children[0] instanceof Markdown;

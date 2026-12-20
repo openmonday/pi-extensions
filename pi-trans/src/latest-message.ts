@@ -1,7 +1,7 @@
 interface Node {
   children?: Node[];
   lastMessage?: { role?: string };
-  render?: (width: number) => string[];
+  render?: (width: number) => readonly string[];
 }
 
 // pi does not pass message identity to Markdown transformers.

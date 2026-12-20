@@ -45,24 +45,24 @@
     "src"
   ],
   "devDependencies": {
-    "@earendil-works/pi-ai": "1.5.2",
-    "@earendil-works/pi-coding-agent": "1.5.2",
-    "@earendil-works/pi-tui": "1.5.2",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-tui": "1.10.0",
     "@types/turndown": "^5.0.6",
     "esbuild": "^0.28.2",
-    "typebox": "1.4.7",
-    "typescript": "^7.0.2"
+    "typebox": "1.4.10",
+    "typescript": "^7.1.2"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@mozilla/readability": "^0.6.0",
-    "defuddle": "0.19.6",
+    "defuddle": "0.19.13",
     "linkedom": "^0.18.15",
     "p-limit": "^7.3.3",
     "promise.try": "^2.0.2",
     "turndown": "^7.2.5",
-    "undici": "^8.12.4",
-    "unpdf": "^2.2.1"
+    "undici": "^8.14.1",
+    "unpdf": "^3.1.0"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",

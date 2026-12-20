@@ -87,7 +87,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .build(&window)?;
 
-    let cursor = window.cursor_position().unwrap_or(PhysicalPosition::new(0.0, 0.0));
+    let cursor = window
+        .cursor_position()
+        .unwrap_or(PhysicalPosition::new(0.0, 0.0));
     let monitor = window
         .monitor_from_point(cursor.x, cursor.y)
         .or_else(|| window.primary_monitor())
@@ -103,7 +105,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let k = m.scale_factor();
                     let (x, y, w, _) = work_area(m);
                     let px = x + w - (WIDTH + MARGIN) * k;
-                    window.set_outer_position(PhysicalPosition::new(px.round() as i32, (y + MARGIN * k).round() as i32));
+                    window.set_outer_position(PhysicalPosition::new(
+                        px.round() as i32,
+                        (y + MARGIN * k).round() as i32,
+                    ));
                 }
                 if !shown {
                     shown = true;
@@ -118,7 +123,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 *flow = ControlFlow::Exit;
             }
             Event::UserEvent(Msg::Close)
-            | Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
+            | Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => *flow = ControlFlow::Exit,
             _ => {}
         }
     });
