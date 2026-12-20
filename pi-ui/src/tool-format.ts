@@ -16,6 +16,22 @@ import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works
 export const SHELL_TOOL_NAMES: ReadonlySet<string> = new Set(["bash", "powershell", "pwsh", "sh", "zsh", "cmd"]);
 export const ASK_USER_TOOL_NAMES: ReadonlySet<string> = new Set(["ask_user", "ask_user_question"]);
 export const CODEMODE_TOOL_NAME = "codemode";
+export const SUBAGENT_TOOL_NAMES: ReadonlySet<string> = new Set(["subagent", "agent", "get_subagent_result"]);
+
+export type ToolStatus = "pending" | "launched" | "active" | "success" | "halted" | "error";
+
+/** A successful launch or status query is not a successful child run. */
+export function resultStatus(name: string, result: { details?: unknown; content?: unknown; isError?: boolean }): ToolStatus {
+	const status = (result.details as { status?: unknown } | undefined)?.status;
+	if (status === "stopped") return "halted";
+	if (result.isError) return isUserHaltedFailure(classifyToolFailure(textFromResult(result))) ? "halted" : "error";
+	if (SUBAGENT_TOOL_NAMES.has(name.toLowerCase())) {
+		if (status === "background") return "launched";
+		if (status === "running") return "active";
+		if (status === "error") return "error";
+	}
+	return "success";
+}
 
 /** Collapse whitespace to one clean line, optionally clipping to `max` columns. */
 export function oneLine(value: unknown, max = 160): string {

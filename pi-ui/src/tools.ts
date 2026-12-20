@@ -49,6 +49,8 @@ import {
 	ASK_USER_TOOL_NAMES,
 	CODEMODE_TOOL_NAME,
 	SHELL_TOOL_NAMES,
+	SUBAGENT_TOOL_NAMES,
+	type ToolStatus,
 	classifyToolFailure,
 	failureSummaryText,
 	formatToolDuration,
@@ -58,6 +60,7 @@ import {
 	outputLineCount,
 	renderExpandedIo,
 	renderToolTitle,
+	resultStatus,
 	tailPreview,
 	textFromResult,
 	toolCallSummary,
@@ -84,7 +87,7 @@ type ToolState = {
 	startedAt?: number;
 	endedAt?: number;
 	animTimer?: ReturnType<typeof setTimeout>;
-	visualState?: "pending" | "success" | "error" | "halted";
+	visualState?: ToolStatus;
 };
 
 function stateOf(context: ToolRenderContext | undefined): ToolState {
@@ -416,7 +419,7 @@ function renderSubagentCollapsed(details: SubagentDetails, theme: Theme): Compon
 	}
 	if (status === "background") {
 		const id = typeof details.agentId === "string" && details.agentId ? ` · ID: ${details.agentId}` : "";
-		return cachedComponent(() => [`${RESULT_PREFIX}${theme.fg("muted", tail(`Running in background${id}`))}`]);
+		return cachedComponent(() => [`${RESULT_PREFIX}${theme.fg("muted", tail(`Started in background${id}`))}`]);
 	}
 	if (status === "completed" || status === "steered") {
 		const label = status === "steered" ? "Wrapped up (turn limit)" : "Done";
@@ -501,7 +504,7 @@ export function createToolRenderers(): ToolRendererResolver {
 				if (context?.executionStarted && state.startedAt === undefined) {
 					state.startedAt = Date.now();
 				}
-				const isPending = context?.isPartial === true || (context?.executionStarted === true && state.visualState === undefined);
+				const isPending = context?.isPartial ?? (context?.executionStarted === true && state.visualState === undefined);
 				if (!isPending && state.visualState === undefined && context?.isPartial === false) {
 					state.visualState = context.isError ? "error" : "success";
 				}
@@ -516,6 +519,8 @@ export function createToolRenderers(): ToolRendererResolver {
 					let icon: string;
 					if (isPending) {
 						icon = running ? theme.fg("accent", spinnerGlyph()) : theme.fg("dim", "●");
+					} else if (state.visualState === "launched" || state.visualState === "active") {
+						icon = theme.fg("accent", "●");
 					} else if (state.visualState === "halted") {
 						icon = theme.fg("dim", "○");
 					} else if (state.visualState === "error" || context?.isError) {
@@ -541,10 +546,7 @@ export function createToolRenderers(): ToolRendererResolver {
 
 				if (!options.isPartial) {
 					stopSpinner(state);
-					const rawText = textFromResult(result as { content?: unknown });
-					const halted = isError && isUserHaltedFailure(classifyToolFailure(rawText));
-					const subStatus = (result.details as SubagentDetails | undefined)?.status;
-					state.visualState = halted || subStatus === "stopped" ? "halted" : isError ? "error" : "success";
+					state.visualState = resultStatus(lower, { ...result, isError });
 					if (state.startedAt !== undefined && state.endedAt === undefined) {
 						state.endedAt = Date.now();
 					}
@@ -555,7 +557,7 @@ export function createToolRenderers(): ToolRendererResolver {
 				const duration = resolveDuration(toolName, context, options.isPartial);
 
 				// Subagent structured progress (`pi-subagents` AgentDetails).
-				if ((lower === "subagent" || lower === "agent") && result.details && typeof result.details === "object") {
+				if (SUBAGENT_TOOL_NAMES.has(lower) && result.details && typeof result.details === "object") {
 					if (!options.expanded) {
 						const sub = renderSubagentCollapsed(result.details as SubagentDetails, theme);
 						if (sub) return sub;

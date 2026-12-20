@@ -76,9 +76,17 @@ export class Subagent {
     for (const fn of this.listeners) fn();
   }
 
-  /** Start a run with `prompt`. Rejects synchronously-ish (throws) if already running. */
+  /** Remove the finished run from the widget whether pushed or explicitly fetched. */
+  markDelivered(): void {
+    if (this.delivered) return;
+    this.delivered = true;
+    if (this.background) this.changed();
+  }
+
   run(prompt: string): Promise<void> {
     this.status = "running";
+    this.startedAt = Date.now();
+    this.toolUses = 0;
     this.result = "";
     this.error = undefined;
     this.completedAt = undefined;
@@ -147,7 +155,7 @@ export class Subagent {
 
   /** Abort the current run. Returns false when nothing is running. */
   abort(): boolean {
-    if (!this.isRunning) return false;
+    if (!this.isRunning || this.abortRequested) return false;
     this.abortRequested = true;
     void this.session?.abort();
     return true;

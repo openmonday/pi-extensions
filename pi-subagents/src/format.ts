@@ -57,13 +57,13 @@ export function agentDetails(agent: Subagent, launchedInBackground = false): Age
 }
 
 /** Claude-style result summary: `Done (3 tool uses · 12s)`, `Read… (2 tool uses · 4s)`. */
-export function summaryLine(d: Pick<AgentDetails, "status" | "toolUses" | "durationMs" | "activity" | "error">): string {
+export function summaryLine(d: AgentDetails): string {
   const stats = `${d.toolUses} tool use${d.toolUses === 1 ? "" : "s"} · ${formatDuration(d.durationMs)}`;
   switch (d.status) {
     case "running":
       return `${d.activity ? `${d.activity}…` : "Working…"} (${stats})`;
     case "background":
-      return "Running in background";
+      return `Started in background · ${d.agentId}`;
     case "completed":
       return `Done (${stats})`;
     case "stopped":
@@ -76,6 +76,6 @@ export function summaryLine(d: Pick<AgentDetails, "status" | "toolUses" | "durat
 /** One compact progress line for the widget / partial tool result. */
 export function progressLine(agent: Subagent): string {
   const icon = { running: "⋯", completed: "✓", aborted: "■", error: "✗" }[agent.status];
-  const doing = agent.isRunning && agent.activity ? ` → ${agent.activity}` : "";
-  return `${icon} ${agent.description} [${agent.id}] · ${statsLine(agent)}${doing}`;
+  const label = { running: agent.activity, completed: "Done", aborted: "Stopped", error: "Error" }[agent.status];
+  return `${icon} ${agent.description} [${agent.id}]${label ? ` · ${label}` : ""} · ${statsLine(agent)}`;
 }

@@ -1,10 +1,14 @@
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
+import { createChildSession } from "#src/child-session";
+import extension from "#src/index";
 import { SubagentManager } from "#src/manager";
 import { resolveModel } from "#src/model";
 import { CompletionNotifier } from "#src/notifier";
 import type { SessionFactory } from "#src/subagent";
 import { createGetResultTool, createSteerTool, createSubagentTool } from "#src/tools";
+
+vi.mock("#src/child-session", { spy: true });
 
 /** A fake child session whose prompt() resolves when `finish` is called. */
 function fakeSession(answer = "done") {
@@ -142,8 +146,150 @@ describe("get_subagent_result / steer_subagent", () => {
   });
 });
 
+describe("background lifecycle", () => {
+  function harness() {
+    const handlers = new Map<string, (event: any, ctx: any) => any>();
+    const tools = new Map<string, any>();
+    const sendMessage = vi.fn();
+    const controller = new AbortController();
+    const editor = { draft: "", focused: true, onEscape() {}, isShowingAutocomplete: () => false };
+    const tui = { getFocusedComponent: () => editor.focused ? editor : null, hasOverlay: () => false, requestRender() {} };
+    let widget: any;
+    let input: any;
+    let idle = false;
+    const ctx = {
+      hasUI: true, mode: "tui", signal: controller.signal, isIdle: () => idle,
+      ui: {
+        getEditorText: () => editor.draft,
+        setWidget(_key: string, value: any) {
+          widget?.dispose?.();
+          widget = typeof value === "function" ? value(tui) : value;
+        },
+        onTerminalInput(fn: any) {
+          input = fn;
+          return () => { input = undefined; };
+        },
+      },
+    };
+    extension({
+      on: (name: string, fn: any) => handlers.set(name, fn),
+      registerTool: (tool: any) => tools.set(tool.name, tool),
+      registerMessageRenderer() {}, getActiveTools: () => [], sendMessage,
+    } as any);
+    const emit = (type: string, fields = {}) => handlers.get(type)?.({ type, ...fields }, ctx);
+    emit("session_start");
+    emit("agent_start");
+    return {
+      controller, sendMessage, emit, editor, tui,
+      lines: () => (Array.isArray(widget) ? widget : widget?.render(120) ?? []).join("\n"),
+      key: (data: string) => input?.(data),
+      settle(aborted: boolean) {
+        idle = true;
+        return emit("agent_settled", { aborted });
+      },
+      async start(description: string) {
+        const fake = fakeSession();
+        vi.mocked(createChildSession).mockResolvedValueOnce(fake.session as unknown as AgentSession);
+        const result = await tools.get("subagent").execute("t", { description, prompt: "p", run_in_background: true }, ctx.signal, undefined, ctx);
+        return { ...fake, id: result.details.agentId };
+      },
+      get: (id: string) => tools.get("get_subagent_result").execute("g", { id }, ctx.signal, undefined, ctx),
+    };
+  }
+
+  it("shows completion immediately and batches unpulled reports at the next turn boundary", async () => {
+    const h = harness();
+    const a = await h.start("one");
+    const b = await h.start("two");
+    const pulled = await h.start("pulled");
+    for (const child of [a, b, pulled]) child.finish();
+    await tick();
+    expect(h.lines()).toMatch(/✓.*one/);
+    expect(h.sendMessage).not.toHaveBeenCalled();
+    await h.get(pulled.id);
+    expect(h.lines()).not.toContain("pulled");
+    const previous = { type: "custom", customType: "other" };
+    const boundary = h.emit("turn_end", { entries: [previous], outcome: "completed" });
+    expect(boundary).toMatchObject({ continue: true, entries: [previous,
+      { type: "custom_message", display: true, details: { id: a.id, status: "completed" } },
+      { type: "custom_message", display: true, details: { id: b.id, status: "completed" } },
+    ] });
+    expect(h.lines()).toBe("");
+    expect(h.emit("turn_end", { entries: [], outcome: "completed" })).toBeUndefined();
+    await h.settle(false);
+    expect(h.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("interrupts running children immediately, preserving finished work without restarting the parent", async () => {
+    const h = harness();
+    const done = await h.start("done");
+    const child = await h.start("busy");
+    const other = await h.start("busy too");
+    done.finish();
+    await tick();
+    h.controller.abort();
+    expect(child.session.abort).toHaveBeenCalledTimes(1);
+    expect(other.session.abort).toHaveBeenCalledTimes(1);
+    expect(done.session.abort).not.toHaveBeenCalled();
+    await h.settle(true);
+    await tick();
+    expect(h.sendMessage.mock.calls.map(([m, opts]) => [m.details.status, opts.triggerTurn])).toEqual([
+      ["completed", false], ["stopped", false], ["stopped", false],
+    ]);
+    expect(child.session.abort).toHaveBeenCalledTimes(1);
+    expect(h.lines()).toBe("");
+  });
+
+  it("handles aborted settlement without a live signal and ignores late callbacks after shutdown", async () => {
+    const h = harness();
+    const child = await h.start("busy");
+    await h.settle(true);
+    await tick();
+    expect(child.session.abort).toHaveBeenCalledTimes(1);
+    expect(h.sendMessage.mock.calls[0][1].triggerTurn).toBe(false);
+    const next = await h.start("closing");
+    await h.emit("session_shutdown");
+    await tick();
+    expect(next.session.dispose).toHaveBeenCalled();
+    expect(h.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("only claims an idle interrupt at the prompt, not autocomplete or overlays", async () => {
+    const h = harness();
+    const child = await h.start("busy");
+    expect(h.key("\x1b")).toBeUndefined();
+    await h.settle(false);
+    h.editor.focused = false;
+    expect(h.key("\x1b")).toBeUndefined();
+    h.editor.focused = true;
+    for (const draft of ["unsent", "  "]) {
+      h.editor.draft = draft;
+      expect(h.key("\x1b")).toBeUndefined();
+    }
+    h.editor.draft = "";
+    h.editor.isShowingAutocomplete = () => true;
+    expect(h.key("\x1b")).toBeUndefined();
+    h.editor.isShowingAutocomplete = () => false;
+    h.tui.hasOverlay = () => true;
+    expect(h.key("\x1b")).toBeUndefined();
+    h.tui.hasOverlay = () => false;
+    expect(h.key("x")).toBeUndefined();
+    expect(child.session.abort).not.toHaveBeenCalled();
+    expect(h.key("\x1b")).toEqual({ consume: true });
+    await tick();
+    expect(child.session.abort).toHaveBeenCalledTimes(1);
+    expect(h.sendMessage.mock.calls[0][1].triggerTurn).toBe(false);
+    expect(h.key("\x1b")).toBeUndefined();
+  });
+});
+
 describe("CompletionNotifier", () => {
-  const agent = (over: object = {}) => ({ id: "a", description: "d", background: true, delivered: false, isRunning: false, status: "completed", result: "r", toolUses: 0, startedAt: 0, completedAt: 1, ...over }) as any;
+  const agent = (over: object = {}) => ({
+    id: "a", description: "d", background: true, delivered: false, isRunning: false,
+    status: "completed", result: "r", toolUses: 0, startedAt: 0, completedAt: 1,
+    markDelivered() { this.delivered = true; },
+    ...over,
+  }) as any;
 
   it("sends follow-ups, holds them during a parent run, and skips pulled results", () => {
     const send = vi.fn();

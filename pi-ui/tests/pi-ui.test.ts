@@ -659,6 +659,44 @@ test("tool cards restore 46be1b6 self-shell style across built-in, MCP, codemode
 	assert.equal(formatToolDuration(65_000), "1m 5s");
 });
 
+test("background launches, stopped children and errors are not successful completions", async () => {
+	initTheme();
+	const { createToolRenderers } = await import("../src/tools.ts");
+	const resolver = createToolRenderers();
+	const hooks = installToolGrouping(() => true);
+	hooks.setTheme(themeSpy() as never);
+	try {
+		const chat = new Container();
+		for (const [name, status] of [
+			["subagent", "background"],
+			["subagent", "error"],
+			["get_subagent_result", "running"],
+			["get_subagent_result", "stopped"],
+			["get_subagent_result", "completed"],
+		] as const) {
+			const tool = new ToolExecutionComponent(name, status, { description: status, id: "abc" }, {}, resolver(name, () => undefined) as never, { requestRender() {} } as never, "/repo");
+			tool.updateResult({ content: [], isError: false, details: { agentId: "abc", status, error: status === "error" ? "offline" : undefined } } as never, false);
+			const single = plain(tool.render(100).join("\n"));
+			if (status === "background") assert.match(single, /Started in background.*abc/);
+			if (status === "running") assert.match(single, /Working/);
+			if (status === "stopped") assert.match(single, /Stopped/);
+			if (status === "completed") assert.match(single, /Done/);
+			if (status !== "completed") assert.doesNotMatch(single, /✓/);
+			chat.addChild(tool);
+		}
+		const grouped = plain(chat.render(120).join("\n"));
+		assert.match(grouped, /1 launched/);
+		assert.match(grouped, /1 active/);
+		assert.match(grouped, /Still running/);
+		assert.match(grouped, /1 done/);
+		assert.match(grouped, /1 stopped/);
+		assert.match(grouped, /1 failed/);
+		assert.match(grouped, /offline/);
+	} finally {
+		hooks.shutdown();
+	}
+});
+
 test("tool grouping automatically folds consecutive non-diff tools into a minimalist Multiple Tools tree", async () => {
 	initTheme();
 	const { createToolRenderers } = await import("../src/tools.ts");

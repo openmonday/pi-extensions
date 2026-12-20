@@ -42,7 +42,7 @@ async function runForeground(
     unsubscribe();
     signal?.removeEventListener("abort", onAbort);
   }
-  agent.delivered = true;
+  agent.markDelivered();
   return text(formatReport(agent), agentDetails(agent));
 }
 
@@ -166,7 +166,7 @@ export function createGetResultTool(manager: SubagentManager) {
       if (params.wait && agent.isRunning) {
         await waitFor(agent.done, (params.timeout_seconds ?? 300) * 1000, signal);
       }
-      if (!agent.isRunning) agent.delivered = true;
+      if (!agent.isRunning) agent.markDelivered();
       return text(formatReport(agent), agentDetails(agent));
     },
   });
@@ -174,6 +174,7 @@ export function createGetResultTool(manager: SubagentManager) {
 
 /** Resolve when `promise` settles, the timeout elapses, or the signal aborts. */
 async function waitFor(promise: Promise<void>, ms: number, signal: AbortSignal | undefined): Promise<void> {
+  if (signal?.aborted) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;
   try {

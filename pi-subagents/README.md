@@ -38,10 +38,13 @@ The agent chooses the mode for each call:
 - **Foreground** (default): the call waits for the subagent and returns its final answer.
   The tool result shows live progress, and pressing Esc aborts the subagent along with the turn.
 - **Background**: the call returns the id immediately, so the agent can keep working and you can keep talking to it.
-  When the subagent finishes, its result arrives as a follow-up message.
-  The message never interrupts a turn that is running.
-  Completions are held until the current run settles, and a result the agent already fetched with `get_subagent_result` is not sent again.
-  A widget above the editor shows each running background subagent.
+  The widget above the editor shows each subagent's progress and final status until its result is delivered.
+  Results arrive together at the end of the current turn, after tool results, or as a follow-up if the parent is idle.
+  Results already fetched with `get_subagent_result` are not sent again.
+
+Pressing Esc to interrupt the parent also stops its running subagents.
+If only background subagents are running, press Esc at the empty editor to stop them.
+Stopped tasks do not restart the parent, and completed results remain available.
 
 Subagents cannot spawn further subagents.
 

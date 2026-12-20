@@ -35,13 +35,14 @@ import {
 	ASK_USER_TOOL_NAMES,
 	CODEMODE_TOOL_NAME,
 	SHELL_TOOL_NAMES,
-	classifyToolFailure,
+	SUBAGENT_TOOL_NAMES,
+	type ToolStatus,
 	failureSummaryText,
 	formatToolDuration,
-	isUserHaltedFailure,
 	oneLine,
 	outputLineCount,
 	renderToolTitle,
+	resultStatus,
 	textFromResult,
 	toolCallSummary,
 } from "./tool-format.ts";
@@ -56,8 +57,6 @@ const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", 
 const ANSI_STRIP_RE = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))/g;
 const LEADING_ICON_RE =
 	/^((?:\x1b\[[0-?]*[ -/]*[@-~])*)\s*(?:\x1b\[[0-?]*[ -/]*[@-~])*[✓✗○●⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?:\x1b\[[0-?]*[ -/]*[@-~])*\s+/;
-
-type ToolStatus = "pending" | "success" | "halted" | "error";
 
 type ToolLike = Component & {
 	toolName?: string;
@@ -143,17 +142,12 @@ function previousSibling(children: unknown[], start: number): { child: unknown; 
 function toolStatus(tool: ToolLike): ToolStatus {
 	if (tool.isPartial !== false && !tool.result) return "pending";
 	if (tool.isPartial === true) return "pending";
-	const subStatus = (tool.result?.details as { status?: unknown } | undefined)?.status;
-	if (subStatus === "stopped") return "halted";
-	if (tool.result?.isError) {
-		const text = textFromResult(tool.result);
-		return isUserHaltedFailure(classifyToolFailure(text)) ? "halted" : "error";
-	}
-	return "success";
+	return resultStatus(toolNameOf(tool), tool.result ?? {});
 }
 
 function statusIcon(status: ToolStatus, running: boolean, theme: Theme): string {
 	if (status === "pending") return running ? theme.fg("accent", spinnerGlyph()) : theme.fg("dim", "●");
+	if (status === "launched" || status === "active") return theme.fg("accent", "●");
 	if (status === "halted") return theme.fg("dim", "○");
 	if (status === "error") return theme.fg("error", "✗");
 	return theme.fg("success", "✓");
@@ -185,7 +179,8 @@ function collapsedTail(tool: ToolLike, status: ToolStatus, theme: Theme): { text
 			}
 		}
 	} else if (status === "error" || status === "halted") {
-		const summary = failureSummaryText(textFromResult(result));
+		const details = SUBAGENT_TOOL_NAMES.has(lower) ? result?.details as { status?: unknown; error?: unknown } : undefined;
+		const summary = details?.status === "stopped" ? "Stopped" : details?.error || failureSummaryText(textFromResult(result));
 		parts.push(oneLine(summary, 44));
 		color = status === "error" ? "error" : "dim";
 	} else if (result) {
@@ -227,10 +222,12 @@ function collapsedTail(tool: ToolLike, status: ToolStatus, theme: Theme): { text
 				? ((result.details as { calls: unknown[] }).calls.length)
 				: 0;
 			if (calls > 0) parts.push(`${calls} call${calls === 1 ? "" : "s"}`);
-		} else if (lower === "subagent" || lower === "agent") {
-			const d = result.details as { status?: unknown; toolUses?: unknown; durationMs?: unknown; agentId?: unknown } | undefined;
-			if (d?.status === "background") {
-				parts.push(d.agentId ? `background · ${d.agentId}` : "background");
+		} else if (SUBAGENT_TOOL_NAMES.has(lower)) {
+			const d = result.details as { toolUses?: unknown; agentId?: unknown } | undefined;
+			if (status === "launched") {
+				parts.push(d?.agentId ? `background · ${d.agentId}` : "background");
+			} else if (status === "active") {
+				parts.push("Still running");
 			} else if (typeof d?.toolUses === "number" && d.toolUses > 0) {
 				parts.push(`${d.toolUses} tool use${d.toolUses === 1 ? "" : "s"}`);
 			}
@@ -253,6 +250,8 @@ function summarizeGroupCounts(
 ): string {
 	const entries: Array<[ToolStatus, string, ThemeColor]> = [
 		["pending", "running", "dim"],
+		["launched", "launched", "accent"],
+		["active", "active", "accent"],
 		["success", "done", "success"],
 		["halted", "stopped", "dim"],
 		["error", "failed", "error"],
@@ -424,7 +423,7 @@ export class ToolGroupComponent extends Container {
 		const tools = this.children as ToolLike[];
 		const usable = viewportWidth(Math.max(1, width));
 
-		const counts: Record<ToolStatus, number> = { pending: 0, success: 0, halted: 0, error: 0 };
+		const counts: Record<ToolStatus, number> = { pending: 0, launched: 0, active: 0, success: 0, halted: 0, error: 0 };
 		const statuses = tools.map((tool) => {
 			const st = toolStatus(tool);
 			counts[st] += 1;

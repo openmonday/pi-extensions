@@ -45,7 +45,11 @@ export class SubagentManager {
   }
 
   private start(agent: Subagent, prompt: string): void {
-    void agent.run(prompt).then(() => this.onFinished(agent));
+    const run = agent.run(prompt);
+    void run.then(() => {
+      // A disposed session or a subsequent resume no longer owns this result.
+      if (this.agents.get(agent.id) === agent && agent.done === run) this.onFinished(agent);
+    });
   }
 
   get(id: string): Subagent | undefined {
@@ -54,6 +58,15 @@ export class SubagentManager {
 
   list(): Subagent[] {
     return [...this.agents.values()];
+  }
+
+  /** Interrupt work without discarding completed results or resumable sessions. */
+  abortAll(): boolean {
+    let interrupted = false;
+    for (const agent of this.agents.values()) {
+      if (agent.abort()) interrupted = true;
+    }
+    return interrupted;
   }
 
   /** Abort and dispose every agent, then forget them. */
