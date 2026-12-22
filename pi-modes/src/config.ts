@@ -7,7 +7,7 @@ export type Mode = { model?: string; thinkingLevel?: typeof levels[number]; desc
 type Spec = Pick<Mode, 'model' | 'thinkingLevel'> & { description?: string; prompt?: string; promptFile?: string; tools?: string[] | 'native' };
 
 export function loadConfig(dir: string) {
-  for (const file of ['modes.json', 'prompts/plan.md']) {
+  for (const file of ['modes.json', 'prompts/code.md', 'prompts/plan.md']) {
     const target = join(dir, file);
     if (!existsSync(target)) {
       mkdirSync(dirname(target), { recursive: true });

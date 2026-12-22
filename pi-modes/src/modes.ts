@@ -4,6 +4,42 @@ import type { Mode } from './config.ts';
 const key = 'pi-modes';
 const native: Mode = { description: 'Native Pi session' };
 
+function buildRules(
+  selectedTools: string[],
+  toolGuidelines: Record<string, string[]>,
+  promptGuidelines: string[],
+) {
+  const rules: string[] = [];
+  const seen = new Set<string>();
+  const addRule = (rule: string) => {
+    const normalized = rule.trim();
+    if (!normalized || seen.has(normalized)) return;
+    seen.add(normalized);
+    rules.push(normalized);
+  };
+  const hasBash = selectedTools.includes('bash');
+  const hasPowerShell = selectedTools.includes('powershell');
+  const hasGrep = selectedTools.includes('grep');
+  const hasFind = selectedTools.includes('find');
+  const hasLs = selectedTools.includes('ls');
+  if ((hasBash || hasPowerShell) && !hasGrep && !hasFind && !hasLs) {
+    if (hasBash && hasPowerShell) {
+      addRule('Use bash or PowerShell for file operations like listing, searching, and finding files');
+    } else if (hasPowerShell) {
+      addRule('Use PowerShell for file operations like listing, searching, and finding files');
+    } else {
+      addRule('Use bash for file operations like ls, rg, find');
+    }
+  }
+  for (const name of selectedTools) {
+    for (const rule of toolGuidelines[name] ?? []) addRule(rule);
+  }
+  for (const rule of promptGuidelines) addRule(rule);
+  addRule('Be concise in your responses');
+  addRule('Show file paths clearly when working with files');
+  return rules.map(rule => `- ${rule}`).join('\n');
+}
+
 export function registerModes(pi: ExtensionAPI, { modes, initial }: { modes: Map<string, Mode>; initial: string }) {
   let name = initial;
   let mode = modes.get(name)!;
@@ -85,8 +121,23 @@ export function registerModes(pi: ExtensionAPI, { modes, initial }: { modes: Map
       save();
     }
     apply(ctx);
-    if (mode.tools) event.systemPromptOptions.selectedTools = [...pi.getActiveTools()];
-    if (mode.prompt !== undefined) return { systemPrompt: mode.prompt };
+    const opts = event.systemPromptOptions;
+    if (mode.tools) opts.selectedTools = [...pi.getActiveTools()];
+    if (mode.prompt === '') return { systemPrompt: '' };
+    if (mode.prompt !== undefined) {
+      const selectedTools = opts.selectedTools ?? [...pi.getActiveTools()];
+      const hiddenTools = opts.hiddenTools ?? [];
+      const declaredTools = selectedTools.filter(name => !hiddenTools.includes(name));
+      const toolSnippets = opts.toolSnippets ?? {};
+      const visibleTools = declaredTools.filter(name => !!toolSnippets[name]);
+      const toolsText = visibleTools.length > 0
+        ? visibleTools.map(name => `- ${name}: ${toolSnippets[name]}`).join('\n')
+        : '(none)';
+      opts.customPrompt = mode.prompt;
+      opts.sections ??= {};
+      opts.sections.tools = `${toolsText}\n\nAdditional tools may be available.`;
+      opts.sections.rules = buildRules(declaredTools, opts.toolGuidelines ?? {}, opts.promptGuidelines ?? []);
+    }
   });
   pi.on('tool_call', event => {
     if (mode.tools && !mode.tools.includes(event.toolName))

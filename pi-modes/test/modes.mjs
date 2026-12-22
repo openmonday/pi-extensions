@@ -31,14 +31,18 @@ function setup(t, entries = [], overrides = {}) {
   }, config);
   const ready = handlers.session_start({}, ctx);
   return { handlers, dir, entries, ready, ctx, state, tools: () => tools, select: name => handlers.select(name, ctx),
-    run: () => handlers.before_agent_start({ systemPromptOptions: {} }, ctx) };
+    run: (systemPromptOptions = {}) => {
+      const event = { systemPromptOptions };
+      const result = handlers.before_agent_start(event, ctx);
+      return { result, systemPromptOptions: event.systemPromptOptions };
+    } };
 }
 
 test('minimal overrides dynamic activation and blocks indirect execution', t => {
   const s = setup(t);
   assert.deepEqual(s.tools(), []);
   s.tools().push('web_enable');
-  assert.equal(s.run().systemPrompt, '');
+  assert.equal(s.run().result.systemPrompt, '');
   assert.deepEqual(s.tools(), []);
   assert.equal(s.handlers.tool_call({ toolName: 'codemode' }).block, true);
 });
@@ -51,7 +55,22 @@ test('explicit tool lists, native restoration and first-run lock across resume',
   assert.deepEqual(s.tools(), ['bash', 'read']);
   await s.select('plan');
   assert.deepEqual(s.tools(), [...web, 'read', 'grep', 'find', 'ls']);
-  assert.match(s.run().systemPrompt, /read-only/);
+  const planRun = s.run({
+    toolSnippets: { read: 'Read file contents', web_search: 'Web research.', bash: 'Execute bash commands' },
+    toolGuidelines: { read: ['Use read to examine files instead of cat or sed.'], bash: ['Bash guideline'] },
+    promptGuidelines: ['Available mode presets: code, plan'],
+    contextFiles: [{ path: '/proj/AGENTS.md', content: 'Project rules' }],
+  });
+  assert.equal(planRun.result, undefined);
+  assert.match(planRun.systemPromptOptions.customPrompt, /read-only/);
+  assert.match(planRun.systemPromptOptions.customPrompt, /Use Context7/);
+  assert.match(planRun.systemPromptOptions.sections.tools, /- read: Read file contents/);
+  assert.match(planRun.systemPromptOptions.sections.tools, /- web_search: Web research\./);
+  assert.doesNotMatch(planRun.systemPromptOptions.sections.tools, /bash/);
+  assert.match(planRun.systemPromptOptions.sections.rules, /Use read to examine files instead of cat or sed\./);
+  assert.match(planRun.systemPromptOptions.sections.rules, /Available mode presets: code, plan/);
+  assert.doesNotMatch(planRun.systemPromptOptions.sections.rules, /Bash guideline/);
+  assert.deepEqual(planRun.systemPromptOptions.contextFiles, [{ path: '/proj/AGENTS.md', content: 'Project rules' }]);
   await s.select('code');
   assert.ok(!s.tools().includes('bash'));
   const resumed = setup(t, s.entries);
@@ -59,11 +78,32 @@ test('explicit tool lists, native restoration and first-run lock across resume',
   assert.deepEqual(resumed.tools(), s.tools());
   assert.equal(resumed.handlers.tool_call({ toolName: 'read' }), undefined);
 });
+test('code mode sets customPrompt and preserves tools, rules, and project context without Pi docs', async t => {
+  const s = setup(t);
+  await s.select('code');
+  const codeRun = s.run({
+    selectedTools: ['bash', 'read'],
+    hiddenTools: [],
+    toolSnippets: { bash: 'Execute bash commands', read: 'Read file contents' },
+    toolGuidelines: { read: ['Use read to examine files instead of cat or sed.'] },
+    promptGuidelines: ['Extension guideline'],
+    contextFiles: [{ path: '/proj/AGENTS.md', content: 'Project rules' }],
+  });
+  assert.equal(codeRun.result, undefined);
+  assert.match(codeRun.systemPromptOptions.customPrompt, /coding assistant/);
+  assert.match(codeRun.systemPromptOptions.customPrompt, /Use Context7/);
+  assert.match(codeRun.systemPromptOptions.sections.tools, /- bash: Execute bash commands/);
+  assert.match(codeRun.systemPromptOptions.sections.tools, /- read: Read file contents/);
+  assert.match(codeRun.systemPromptOptions.sections.rules, /Use bash for file operations like ls, rg, find/);
+  assert.match(codeRun.systemPromptOptions.sections.rules, /Use read to examine files instead of cat or sed\./);
+  assert.match(codeRun.systemPromptOptions.sections.rules, /Extension guideline/);
+  assert.deepEqual(codeRun.systemPromptOptions.contextFiles, [{ path: '/proj/AGENTS.md', content: 'Project rules' }]);
+});
 test('existing conversations stay native and locked', async t => {
   const s = setup(t, [{ type: 'message', message: { role: 'user' } }]);
   await s.select('minimal');
   assert.deepEqual(s.tools(), ['bash', 'read']);
-  assert.equal(s.run(), undefined);
+  assert.equal(s.run().result, undefined);
 });
 test('changing web does not change plan', t => {
   const { dir } = setup(t);
