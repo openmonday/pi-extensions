@@ -38,6 +38,7 @@ import piUi, {
 	formatUserMessageLines,
 	toolCallSummary,
 	headerSceneWidth,
+	installAnchoredToolExpand,
 	cacheHitRate,
 	contextGauge,
 	formatStatus,
@@ -667,8 +668,14 @@ test("tool cards restore 46be1b6 self-shell style across built-in, MCP, codemode
 
 	// Subagent call badges, steer preview, running trace tree (collapsed + expanded), and auto-background status.
 	assert.deepEqual(
-		toolCallSummary("subagent", { description: "audit", run_in_background: true, model: "haiku", inherit_context: true }),
-		{ title: "Subagent", target: "audit", detail: " (background · haiku · forked)" },
+		toolCallSummary("subagent", {
+			description: "audit",
+			run_in_background: true,
+			model: "haiku",
+			thinking: "high",
+			inherit_context: true,
+		}),
+		{ title: "Subagent", target: "audit", detail: " (background · haiku · high · forked)" },
 	);
 	assert.deepEqual(
 		toolCallSummary("get_subagent_result", { id: "a1b2c3d4", wait: true }),
@@ -737,27 +744,64 @@ test("tool cards restore 46be1b6 self-shell style across built-in, MCP, codemode
 	);
 	assert.match(movedToBg, /Moved to background · Bash npm test · 2 tool uses · 12\.0s · ID: a1b2c3d4/);
 
+	const settledCollapsed = plain(
+		sub!.renderResult!(
+			{
+				details: {
+					agentId: "a1b2c3d4",
+					status: "completed",
+					model: "gemini-4-hydrogen",
+					thinking: "high",
+					toolUses: 2,
+					durationMs: 5000,
+					result: "Pure final reply only",
+				},
+				content: [
+					{
+						type: "text",
+						text: 'Subagent a1b2c3d4 (inspect codebase) — completed, 2 tool uses · 5s\n\nPure final reply only\n\nTo continue this agent, call subagent with resume: "a1b2c3d4".',
+					},
+				],
+			},
+			{ expanded: false, isPartial: false },
+			theme as never,
+			{ args: { description: "inspect codebase" } } as never,
+		).render(100).join("\n"),
+	);
+	assert.match(settledCollapsed, /^ ⎿ Done · 2 tool uses · 5\.0s · gemini-4-hydrogen · high/);
+	assert.doesNotMatch(settledCollapsed, /Pure final reply only/);
+
 	const settledExpanded = plain(
 		sub!.renderResult!(
 			{
 				details: {
 					agentId: "a1b2c3d4",
 					status: "completed",
+					model: "gemini-4-hydrogen",
+					thinking: "high",
 					toolUses: 2,
 					durationMs: 5000,
+					result: "Final answer body",
 					recentTools: [{ name: "read", target: "src/index.ts", status: "done", durationMs: 250 }],
 				},
-				content: [{ type: "text", text: "Final answer body" }],
+				content: [
+					{
+						type: "text",
+						text: 'Subagent a1b2c3d4 (inspect codebase) — completed, 2 tool uses · 5s\n\nFinal answer body\n\nTo continue this agent, call subagent with resume: "a1b2c3d4".',
+					},
+				],
 			},
 			{ expanded: true, isPartial: false },
 			theme as never,
 			{ args: { description: "inspect codebase" } } as never,
-		).render(90).join("\n"),
+		).render(100).join("\n"),
 	);
 	assert.match(settledExpanded, /├ Tools/);
 	assert.match(settledExpanded, /Read src\/index\.ts/);
-	assert.match(settledExpanded, /└ Done · 2 tool uses · 5\.0s · a1b2c3d4/);
+	assert.match(settledExpanded, /└ Done · 2 tool uses · 5\.0s · gemini-4-hydrogen · high · a1b2c3d4/);
 	assert.match(settledExpanded, /Final answer body/);
+	assert.doesNotMatch(settledExpanded, /To continue this agent/);
+	assert.doesNotMatch(settledExpanded, /Subagent a1b2c3d4 \(inspect codebase\)/);
 
 	// Path & failure utilities.
 	assert.equal(displayPath("/repo/src/deep/file.ts", "/repo"), "src/deep/file.ts");
@@ -873,9 +917,12 @@ test("tool grouping automatically folds consecutive non-diff tools into a minima
 		assert.match(partial, /└ Output/);
 		assert.match(partial, /Read src\/a\.ts · 3 lines/);
 		assert.match(partial, /Read src\/b\.ts · 2 lines/);
-		assert.equal(click(4), undefined);
-		assert.equal(render(), partial);
-		const lastTitle = partial.split("\n").findIndex((line) => line.includes("src/b.ts"));
+		// Clicking an expanded body row collapses that tool back.
+		assert.equal(click(4)?.handled, true);
+		assert.doesNotMatch(render(), /└ Output/);
+		// Re-expand row 3 to verify multi-child toggling and group-header toggle.
+		assert.equal(click(3)?.handled, true);
+		const lastTitle = render().split("\n").findIndex((line) => line.includes("src/b.ts"));
 		assert.ok(lastTitle > 4);
 		assert.equal(click(lastTitle)?.handled, true);
 		assert.equal(render().match(/└ Output/g)?.length, 2);
@@ -1186,9 +1233,105 @@ test("fullscreen tool groups route terminal clicks to the displayed title and pr
 		input("\x1b[<35;8;32M"); // No leave event reaches the group.
 		await new Promise(resolve => setTimeout(resolve, 1050));
 		assert.doesNotMatch(lines()[2]!, /▾/);
+		// Clicking an expanded body row inside a tool group collapses that child back.
+		const outputRow = lines().findIndex((line) => line.includes("output-first")) + 1;
+		assert.ok(outputRow > 0);
+		click(outputRow);
+		assert.doesNotMatch(lines().join("\n"), /output-first/);
 	} finally {
 		tui.stop();
 		hooks.shutdown();
+	}
+});
+
+test("clicking a long tool anchors scroll so it expands downward under the cursor", async () => {
+	initTheme();
+	const { createToolRenderers } = await import("../src/tools.ts");
+	const resolve = createToolRenderers();
+	let input!: (data: string) => void;
+	const terminal = new Proxy(
+		{
+			columns: 100,
+			rows: 22,
+			kittyProtocolActive: false,
+			start(handler: typeof input) {
+				input = handler;
+			},
+			stop() {},
+			write() {},
+		},
+		{ get: (target, key) => Reflect.get(target, key) ?? (() => {}) },
+	);
+	const tui = new TuiAltScreen(terminal as never, false, undefined, { copyOnSelect: false });
+	const anchor = installAnchoredToolExpand();
+	const hooks = installToolGrouping(() => true);
+	const chat = new Container();
+	try {
+		// Fill above and a few trailing lines below so the tool sits near the lower half of the viewport.
+		for (let i = 0; i < 18; i++) chat.addChild(new Spacer(1));
+		const longOutput = Array.from({ length: 30 }, (_, i) => `line-${i + 1}`).join("\n");
+		for (const command of ["short", "very-long"]) {
+			const def = resolve("bash", () => undefined);
+			const tool = new ToolExecutionComponent("bash", command, { command }, {}, def as never, tui, "/repo");
+			tool.updateResult({ content: [{ type: "text", text: command === "very-long" ? longOutput : "ok" }], isError: false }, false);
+			chat.addChild(tool);
+		}
+		for (let i = 0; i < 4; i++) chat.addChild(new Spacer(1));
+		const scrollView = new ScrollView(chat, { primary: true, follow: "end" });
+		tui.setLayoutRoot(scrollView);
+		tui.start();
+		tui.renderNow(true);
+
+		const screenRowOf = (needle: string) => tui.getScreenLines().map(plain).findIndex((l) => l.includes(needle)) + 1;
+		const beforeRow = screenRowOf("Bash very-long");
+		assert.ok(beforeRow > 0);
+		const beforeTop = scrollView.scrollTop;
+		assert.equal(scrollView.isFollowingEnd, true);
+
+		const click = (row: number) => {
+			input(`\x1b[<0;8;${row}M`);
+			input(`\x1b[<0;8;${row}m`);
+			tui.renderNow(true);
+		};
+
+		// Expanding keeps the clicked title on the exact same screen row and opens downward.
+		click(beforeRow);
+		assert.equal(scrollView.scrollTop, beforeTop);
+		assert.equal(screenRowOf("Bash very-long"), beforeRow);
+		assert.equal(scrollView.isFollowingEnd, false);
+
+		// Clicking an expanded body row collapses it back and re-engages bottom-following.
+		const bodyRow = screenRowOf("Input");
+		assert.ok(bodyRow > beforeRow);
+		click(bodyRow);
+		assert.equal(screenRowOf("Bash very-long"), beforeRow);
+		assert.equal(scrollView.isFollowingEnd, true);
+
+		// Standalone (non-grouped) tool also anchors on click-to-expand.
+		const standaloneDef = resolve("edit", () => undefined);
+		const standalone = new ToolExecutionComponent(
+			"edit",
+			"e1",
+			{ path: "/repo/a.ts", edits: [{ oldText: "a", newText: longOutput }] },
+			{},
+			standaloneDef as never,
+			tui,
+			"/repo",
+		);
+		standalone.updateResult({ content: [{ type: "text", text: "ok" }], isError: false }, false);
+		chat.addChild(standalone);
+		for (let i = 0; i < 3; i++) chat.addChild(new Spacer(1));
+		tui.renderNow(true);
+		const editRow = screenRowOf("Edit a.ts");
+		assert.ok(editRow > 0);
+		const topBeforeEdit = scrollView.scrollTop;
+		click(editRow);
+		assert.equal(scrollView.scrollTop, topBeforeEdit);
+		assert.equal(screenRowOf("Edit a.ts"), editRow);
+	} finally {
+		tui.stop();
+		hooks.shutdown();
+		anchor.shutdown();
 	}
 });
 

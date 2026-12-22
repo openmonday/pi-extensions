@@ -49,7 +49,28 @@ import {
 } from "./tool-format.ts";
 
 const PATCH_KEY = Symbol.for("pi-ui:tool-grouping-patch");
+const ANCHOR_PATCH_KEY = Symbol.for("pi-ui:tool-expand-anchor-patch");
 const PARENT_KEY = Symbol("pi-ui:tool-group-parent");
+
+type ScrollViewLike = {
+	scrollTop: number;
+	isFollowingEnd: boolean;
+	scrollTo: (scrollTop: number, options?: { disableFollow?: boolean }) => void;
+};
+
+/**
+ * Lock the primary ScrollView at its current scrollTop right before expanding a tool,
+ * so the clicked tool title stays anchored under the cursor while content opens downward.
+ * Collapsing back restores end-following automatically once scrollTop reaches maxScrollTop.
+ */
+export function anchorScrollBeforeExpand(ui: unknown): void {
+	const getPrimary = (ui as { getPrimaryScrollView?: () => ScrollViewLike } | undefined)?.getPrimaryScrollView;
+	if (typeof getPrimary !== "function") return;
+	const sv = getPrimary.call(ui);
+	if (sv?.isFollowingEnd) {
+		sv.scrollTo(sv.scrollTop, { disableFollow: true });
+	}
+}
 
 const NON_GROUPABLE = new Set(["edit", "write", "apply_patch"]);
 const RESULT_COUNT_TOOLS = new Set(["read", "grep", "find", "ls"]);
@@ -369,6 +390,7 @@ function showToolHint(patch: GroupingPatch, tool?: ToolLike): void {
  */
 export class ToolGroupComponent extends Container {
 	private readonly titleRows = new Map<number, ToolLike>();
+	private readonly rowTools = new Map<number, ToolLike>();
 	private readonly patch: GroupingPatch;
 
 	constructor(patch: GroupingPatch) {
@@ -417,15 +439,19 @@ export class ToolGroupComponent extends Container {
 			return undefined;
 		}
 		if (event.type !== "click" || event.button !== "left") return undefined;
+		const ui = (this.children as ToolLike[]).find((t) => typeof t.ui?.requestRender === "function")?.ui;
 		if (event.y === 1) {
-			this.setExpanded(!this.expanded);
+			const nextExpanded = !this.expanded;
+			if (nextExpanded) anchorScrollBeforeExpand(ui);
+			this.setExpanded(nextExpanded);
 		} else {
-			const tool = this.titleRows.get(event.y);
+			const tool = this.titleRows.get(event.y) ?? this.rowTools.get(event.y);
 			if (!tool || !this.children.includes(tool)) return undefined;
-			tool.setExpanded?.(!tool.expanded);
+			const nextExpanded = !tool.expanded;
+			if (nextExpanded) anchorScrollBeforeExpand(ui);
+			tool.setExpanded?.(nextExpanded);
 			this.invalidate();
 		}
-		const ui = (this.children as ToolLike[]).find((t) => typeof t.ui?.requestRender === "function")?.ui;
 		ui?.requestRender?.();
 		return {
 			handled: true,
@@ -488,6 +514,7 @@ export class ToolGroupComponent extends Container {
 		const lines: string[] = ["", truncateToWidth(`${head}${listText}${hint}`, usable, "")];
 
 		this.titleRows.clear();
+		this.rowTools.clear();
 		const innerWidth = Math.max(12, usable - 4);
 		for (let i = 0; i < tools.length; i++) {
 			const tool = tools[i]!;
@@ -499,6 +526,7 @@ export class ToolGroupComponent extends Container {
 			const cont = last ? "   " : ` ${theme.fg("dim", "│")} `;
 			const icon = statusIcon(st, Boolean(tool.executionStarted), theme);
 			this.titleRows.set(lines.length, tool);
+			this.rowTools.set(lines.length, tool);
 			if (!tool.expanded) {
 				const prefix = ` ${branch} ${icon} `;
 				const room = Math.max(8, usable - visibleWidth(prefix));
@@ -511,9 +539,13 @@ export class ToolGroupComponent extends Container {
 			const rows = expandedChildRows(tool, innerWidth, theme);
 			for (let r = 0; r < rows.length; r++) {
 				const lead = r === 0 ? ` ${branch} ${icon} ` : cont;
+				this.rowTools.set(lines.length, tool);
 				lines.push(truncateToWidth(`${lead}${rows[r]!}`, usable, ""));
 			}
-			if (!last) lines.push(` ${theme.fg("dim", "│")}`);
+			if (!last) {
+				this.rowTools.set(lines.length, tool);
+				lines.push(` ${theme.fg("dim", "│")}`);
+			}
 		}
 		return lines;
 	}
@@ -582,6 +614,63 @@ export type ToolGroupingHooks = {
 	setTheme(theme: Theme | undefined): void;
 	shutdown(): void;
 };
+
+type AnchorPatch = {
+	active: boolean;
+	original: (event: TuiMouseEvent) => MouseDispatchResult;
+	installed: (event: TuiMouseEvent) => MouseDispatchResult;
+	dispose: () => void;
+};
+
+/**
+ * Anchor the fullscreen ScrollView before a standalone ToolExecutionComponent expands on click,
+ * so the clicked tool stays under the cursor while its output opens downward.
+ * Hot-reload safe via a global symbol; call `shutdown()` on `session_shutdown`.
+ */
+export function installAnchoredToolExpand(): { shutdown(): void } {
+	const g = globalThis as Record<symbol, unknown>;
+	const previous = g[ANCHOR_PATCH_KEY] as AnchorPatch | undefined;
+	previous?.dispose();
+
+	const prototype = ToolExecutionComponent.prototype as unknown as {
+		handleMouse?: (event: TuiMouseEvent) => MouseDispatchResult;
+	};
+	if (typeof prototype?.handleMouse !== "function") {
+		return { shutdown() {} };
+	}
+
+	const original = prototype.handleMouse;
+	const patch: AnchorPatch = {
+		active: true,
+		original,
+		installed: original,
+		dispose: () => {},
+	};
+
+	const installed = function (this: ToolLike, event: TuiMouseEvent): MouseDispatchResult {
+		if (patch.active && event.type === "click" && event.button === "left" && !this.expanded && this.result) {
+			anchorScrollBeforeExpand(this.ui);
+		}
+		return original.call(this, event);
+	};
+
+	patch.installed = installed;
+	patch.dispose = () => {
+		if (!patch.active) return;
+		patch.active = false;
+		if (prototype.handleMouse === installed) prototype.handleMouse = original;
+		if (g[ANCHOR_PATCH_KEY] === patch) delete g[ANCHOR_PATCH_KEY];
+	};
+
+	prototype.handleMouse = installed;
+	g[ANCHOR_PATCH_KEY] = patch;
+
+	return {
+		shutdown() {
+			patch.dispose();
+		},
+	};
+}
 
 /**
  * Automatically aggregate consecutive non-diff tools into `ToolGroupComponent`.

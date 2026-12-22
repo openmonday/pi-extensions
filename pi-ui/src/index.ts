@@ -17,13 +17,14 @@ import contextCommand from "./context.ts";
 import { installPromptEditor, removePromptEditor } from "./editor.ts";
 import { createFooterComponent } from "./footer.ts";
 import { createHeaderComponent } from "./header.ts";
-import { installToolGrouping, type ToolGroupingHooks } from "./tool-group.ts";
+import { installAnchoredToolExpand, installToolGrouping, type ToolGroupingHooks } from "./tool-group.ts";
 import { createToolRenderers } from "./tools.ts";
 import { installUserMessageStyle, type UserMessageHooks } from "./user-message.ts";
 
 export default function piUi(pi: ExtensionAPI, overrides?: Partial<Options>): void {
 	setOptions(overrides);
 	let toolGrouping: ToolGroupingHooks | undefined;
+	let anchoredExpand: { shutdown(): void } | undefined;
 	let userMessage: UserMessageHooks | undefined;
 
 	let initialized = false;
@@ -37,6 +38,9 @@ export default function piUi(pi: ExtensionAPI, overrides?: Partial<Options>): vo
 			settings = undefined;
 		}
 		loadOptions(settings, overrides);
+		if (hasUI && config.toolCards) {
+			anchoredExpand = installAnchoredToolExpand();
+		}
 		if (hasUI && config.toolCards && config.toolGrouping) {
 			toolGrouping = installToolGrouping(() => config.toolCards && config.toolGrouping);
 		}
@@ -65,6 +69,8 @@ export default function piUi(pi: ExtensionAPI, overrides?: Partial<Options>): vo
 
 	pi.on("session_shutdown", async (_event, ctx) => {
 		removePromptEditor(ctx);
+		anchoredExpand?.shutdown();
+		anchoredExpand = undefined;
 		toolGrouping?.shutdown();
 		toolGrouping = undefined;
 		initialized = false;
@@ -87,7 +93,7 @@ export default function piUi(pi: ExtensionAPI, overrides?: Partial<Options>): vo
 // Exported for tests and for anyone building their own wiring around the pieces.
 export { collectContextParts, contextHealth, formatContextReport, resolveUsedTokens, summarizeUsage } from "./context.ts";
 export { createToolRenderers } from "./tools.ts";
-export { ToolGroupComponent, installToolGrouping } from "./tool-group.ts";
+export { ToolGroupComponent, anchorScrollBeforeExpand, installAnchoredToolExpand, installToolGrouping } from "./tool-group.ts";
 export { formatUserMessageLines, installUserMessageStyle } from "./user-message.ts";
 export {
 	computeInlineSpans,

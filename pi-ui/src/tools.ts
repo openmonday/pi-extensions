@@ -80,9 +80,12 @@ const SPINNER_INTERVAL_MS = 80;
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
 
 const TITLE_INDENT = " ";
-const RESULT_PREFIX = "   ⎿ ";
-const RESULT_CONTINUATION = "     ";
+const RESULT_CONTINUATION = "   ";
 const TREE_INDENT = " ";
+
+function resultPrefix(theme: Theme): string {
+	return `${TREE_INDENT}${theme.fg("dim", "⎿")} `;
+}
 
 type ToolState = {
 	startedAt?: number;
@@ -202,8 +205,8 @@ function renderDiffCard(
 	const summary = summarizeDiff(rows);
 	return cachedComponent((width) => {
 		const usable = viewportWidth(width);
-		const headerWidth = Math.max(12, usable - 3);
-		const header = `   ${renderDiffHeader(summary, headerWidth, options.theme, {
+		const headerWidth = Math.max(12, usable - TREE_INDENT.length);
+		const header = `${TREE_INDENT}${renderDiffHeader(summary, headerWidth, options.theme, {
 			label: options.label,
 		})}`;
 		const diffBudget = Math.max(20, usable - RESULT_CONTINUATION.length);
@@ -274,7 +277,7 @@ function renderAskUserTree(
 ): Component {
 	return cachedComponent((width) => {
 		const usable = viewportWidth(width);
-		if (entries.length === 0) return [`${RESULT_PREFIX}${theme.fg("muted", "Answered")}`];
+		if (entries.length === 0) return [`${resultPrefix(theme)}${theme.fg("muted", "Answered")}`];
 		const rows: string[] = [];
 		for (let i = 0; i < entries.length; i++) {
 			const item = entries[i]!;
@@ -346,7 +349,7 @@ function renderCodemodeTree(
 				: outLines > 0
 					? `${outLines} ${outLines === 1 ? "line" : "lines"} output`
 					: "Done";
-			return [`${RESULT_PREFIX}${options.theme.fg("muted", label)}`];
+			return [`${resultPrefix(options.theme)}${options.theme.fg("muted", label)}`];
 		}
 
 		const hidden = Math.max(0, calls.length - CODEMODE_COLLAPSED_CALLS);
@@ -406,16 +409,30 @@ type SubagentDetails = {
 	toolUses?: unknown;
 	durationMs?: unknown;
 	model?: unknown;
+	thinking?: unknown;
 	activity?: unknown;
 	activityTarget?: unknown;
 	activityDurationMs?: unknown;
 	recentTools?: unknown;
 	backgroundReason?: unknown;
+	result?: unknown;
 	error?: unknown;
 };
 
 const SUBAGENT_COLLAPSED_TRACES = 4;
 const SUBAGENT_EXPANDED_OUTPUT_LINES = 60;
+const SUBAGENT_REPORT_HEADER_RE = /^Subagent [^\n]+ — (?:completed|aborted|error|running),[^\n]*\n\n/;
+const SUBAGENT_REPORT_FOOTER_RE = /\n\nTo continue this agent, call subagent with resume: "[^"]+"\.\s*$/;
+
+function stripSubagentReportBoilerplate(text: string): string {
+	return text.replace(SUBAGENT_REPORT_HEADER_RE, "").replace(SUBAGENT_REPORT_FOOTER_RE, "").trim();
+}
+
+function formatSubagentModel(details: SubagentDetails): string {
+	const model = typeof details.model === "string" && details.model.trim() ? details.model.trim() : "";
+	const thinking = typeof details.thinking === "string" && details.thinking.trim() ? details.thinking.trim() : "";
+	return [model, thinking].filter(Boolean).join(" · ");
+}
 
 function formatSubagentActivity(details: SubagentDetails): string | undefined {
 	if (typeof details.activity !== "string" || !details.activity.trim()) return undefined;
@@ -491,21 +508,23 @@ function renderSubagentCollapsed(
 	const { theme, context } = options;
 	const status = details.status;
 	const stats = formatSubagentStats(details);
+	const modelMeta = formatSubagentModel(details);
+	const modelSuffix = modelMeta ? theme.fg("dim", ` · ${modelMeta}`) : "";
 	const tail = (head: string) => (stats ? `${head} · ${stats}` : head);
 	const activity = formatSubagentActivity(details);
 	const traces = parseSubagentTraces(details.recentTools);
+	const prefix = resultPrefix(theme);
 
 	if (status === "running") {
 		if (traces.length > 0) {
 			const totalUses = typeof details.toolUses === "number" ? details.toolUses : traces.length;
-			const model = typeof details.model === "string" && details.model ? ` · ${details.model}` : "";
 			return cachedComponent((width) => {
 				const usable = viewportWidth(width);
 				const footerStats = stats || "Working…";
 				const rows = renderSubagentTraceLines(traces, totalUses, SUBAGENT_COLLAPSED_TRACES, usable, theme, true);
 				rows.push(
 					truncateToWidth(
-						`${TREE_INDENT}${theme.fg("dim", "└ ")}${theme.fg("muted", footerStats)}${theme.fg("dim", model)}`,
+						`${TREE_INDENT}${theme.fg("dim", "└ ")}${theme.fg("muted", footerStats)}${modelSuffix}`,
 						usable,
 						"…",
 					),
@@ -515,7 +534,7 @@ function renderSubagentCollapsed(
 		}
 		const label = activity ? `${activity}…` : "Working…";
 		return cachedComponent(
-			(width) => [truncateToWidth(`${RESULT_PREFIX}${theme.fg("muted", tail(label))}`, viewportWidth(width), "…")],
+			(width) => [truncateToWidth(`${prefix}${theme.fg("muted", tail(label))}${modelSuffix}`, viewportWidth(width), "…")],
 			options.isPartial,
 		);
 	}
@@ -524,19 +543,21 @@ function renderSubagentCollapsed(
 		if (details.backgroundReason === "user_message") {
 			const head = activity ? `Moved to background · ${activity}` : "Moved to background";
 			return cachedComponent((width) => [
-				truncateToWidth(`${RESULT_PREFIX}${theme.fg("muted", `${tail(head)}${id}`)}`, viewportWidth(width), "…"),
+				truncateToWidth(`${prefix}${theme.fg("muted", `${tail(head)}${id}`)}${modelSuffix}`, viewportWidth(width), "…"),
 			]);
 		}
 		return cachedComponent((width) => [
-			truncateToWidth(`${RESULT_PREFIX}${theme.fg("muted", tail(`Started in background${id}`))}`, viewportWidth(width), "…"),
+			truncateToWidth(`${prefix}${theme.fg("muted", tail(`Started in background${id}`))}${modelSuffix}`, viewportWidth(width), "…"),
 		]);
 	}
 	if (status === "completed" || status === "steered") {
 		const label = status === "steered" ? "Wrapped up (turn limit)" : "Done";
-		const hasBody = options.text.trim().length > 0;
+		const hasBody =
+			(typeof details.result === "string" && details.result.trim().length > 0) ||
+			options.text.trim().length > 0;
 		return cachedComponent((width) => {
 			const usable = viewportWidth(width);
-			const base = `${RESULT_PREFIX}${theme.fg("muted", tail(label))}`;
+			const base = `${prefix}${theme.fg("muted", tail(label))}${modelSuffix}`;
 			const hint = hasBody ? theme.fg("dim", ` · ${expandHint(context)}`) : "";
 			if (hint && visibleWidth(`${base}${hint}`) <= usable) return [`${base}${hint}`];
 			return [truncateToWidth(base, usable, "…")];
@@ -544,12 +565,12 @@ function renderSubagentCollapsed(
 	}
 	if (status === "stopped") {
 		return cachedComponent((width) => [
-			truncateToWidth(`${RESULT_PREFIX}${theme.fg("dim", tail("Stopped"))}`, viewportWidth(width), "…"),
+			truncateToWidth(`${prefix}${theme.fg("dim", tail("Stopped"))}${modelSuffix}`, viewportWidth(width), "…"),
 		]);
 	}
 	const errText = typeof details.error === "string" && details.error.trim() ? oneLine(details.error, 72) : "Failed";
 	return cachedComponent((width) => [
-		truncateToWidth(`${RESULT_PREFIX}${theme.fg("error", tail(`Error: ${errText}`))}`, viewportWidth(width), "…"),
+		truncateToWidth(`${prefix}${theme.fg("error", tail(`Error: ${errText}`))}${modelSuffix}`, viewportWidth(width), "…"),
 	]);
 }
 
@@ -563,7 +584,7 @@ function renderSubagentExpanded(
 	const stats = formatSubagentStats(details);
 	const traces = parseSubagentTraces(details.recentTools);
 	const id = typeof details.agentId === "string" && details.agentId ? details.agentId : "";
-	const model = typeof details.model === "string" && details.model ? details.model : "";
+	const modelMeta = formatSubagentModel(details);
 
 	if (status === "running") {
 		const totalUses = typeof details.toolUses === "number" ? details.toolUses : traces.length;
@@ -574,8 +595,8 @@ function renderSubagentExpanded(
 			if (traces.length > 0) {
 				rows.push(...renderSubagentTraceLines(traces, totalUses, traces.length, usable, theme, true));
 			}
-			const meta = [activity ? `${activity}…` : "Working…", stats, model, id].filter(Boolean).join(" · ");
-			const lead = traces.length > 0 ? `${TREE_INDENT}${theme.fg("dim", "└ ")}` : RESULT_PREFIX;
+			const meta = [activity ? `${activity}…` : "Working…", stats, modelMeta, id].filter(Boolean).join(" · ");
+			const lead = traces.length > 0 ? `${TREE_INDENT}${theme.fg("dim", "└ ")}` : resultPrefix(theme);
 			rows.push(truncateToWidth(`${lead}${theme.fg("muted", meta)}`, usable, "…"));
 			return rows;
 		}, options.isPartial);
@@ -593,9 +614,16 @@ function renderSubagentExpanded(
 						: "Started in background"
 					: `Error: ${typeof details.error === "string" && details.error.trim() ? oneLine(details.error, 72) : "Failed"}`,
 		stats,
-		model,
+		modelMeta,
 		id,
 	].filter(Boolean);
+
+	const rawReply =
+		typeof details.result === "string" && details.result.trim()
+			? details.result
+			: status === "completed" || status === "stopped" || status === "error"
+				? stripSubagentReportBoilerplate(options.text)
+				: options.text;
 
 	return cachedComponent((width) => {
 		const usable = viewportWidth(width);
@@ -634,7 +662,7 @@ function renderSubagentExpanded(
 			),
 		);
 
-		const cleaned = options.text.replace(/\r\n?/g, "\n").replace(/\n+$/, "");
+		const cleaned = rawReply.replace(/\r\n?/g, "\n").replace(/\n+$/, "");
 		if (!cleaned) return rows;
 
 		const rawLines = cleaned.split("\n");
@@ -845,14 +873,14 @@ export function createToolRenderers(): ToolRendererResolver {
 								const rows: string[] = [];
 								if (live.hidden > 0) {
 									rows.push(
-										`${RESULT_PREFIX}${theme.fg("dim", `… (${live.hidden} earlier line${live.hidden === 1 ? "" : "s"})`)}`,
+										`${resultPrefix(theme)}${theme.fg("dim", `… (${live.hidden} earlier line${live.hidden === 1 ? "" : "s"})`)}`,
 									);
 									for (const line of live.lines) {
 										rows.push(truncateToWidth(`${RESULT_CONTINUATION}${theme.fg("muted", line)}`, usable, "…"));
 									}
 								} else {
 									for (let i = 0; i < live.lines.length; i++) {
-										const prefix = i === 0 ? RESULT_PREFIX : RESULT_CONTINUATION;
+										const prefix = i === 0 ? resultPrefix(theme) : RESULT_CONTINUATION;
 										rows.push(truncateToWidth(`${prefix}${theme.fg("muted", live.lines[i]!)}`, usable, "…"));
 									}
 								}
@@ -862,7 +890,7 @@ export function createToolRenderers(): ToolRendererResolver {
 					}
 					const suffix = duration ? theme.fg("dim", ` · ${duration}`) : "";
 					return cachedComponent(
-						() => [`${RESULT_PREFIX}${theme.fg("muted", "Pending…")}${suffix}`],
+						() => [`${resultPrefix(theme)}${theme.fg("muted", "Pending…")}${suffix}`],
 						true,
 					);
 				}
@@ -887,7 +915,7 @@ export function createToolRenderers(): ToolRendererResolver {
 					}
 					const dur = duration ? theme.fg("dim", ` · ${duration}`) : "";
 					return cachedComponent(
-						() => [`${RESULT_PREFIX}${theme.fg(color, failureSummaryText(text))}${dur}`],
+						() => [`${resultPrefix(theme)}${theme.fg(color, failureSummaryText(text))}${dur}`],
 					);
 				}
 
@@ -931,16 +959,17 @@ export function createToolRenderers(): ToolRendererResolver {
 					);
 				}
 
-				// Collapsed single-line `   ⎿ <summary> · <duration> · <expand hint>`.
+				// Collapsed single-line ` ⎿ <summary> · <duration> · <expand hint>`.
 				const summary = collapsedSummary(toolName, result as { details?: unknown; content?: unknown }, text, args);
 				const hasBody = text.trim().length > 0 || Object.keys(args).length > 0;
 				return cachedComponent((width) => {
 					const usable = viewportWidth(width);
+					const prefix = resultPrefix(theme);
 					const dur = duration ? theme.fg("dim", ` · ${duration}`) : "";
 					const hint = hasBody ? theme.fg("dim", ` · ${expandHint(context)}`) : "";
-					const full = `${RESULT_PREFIX}${theme.fg("muted", summary)}${dur}${hint}`;
+					const full = `${prefix}${theme.fg("muted", summary)}${dur}${hint}`;
 					if (visibleWidth(full) <= usable) return [full];
-					const withoutHint = `${RESULT_PREFIX}${theme.fg("muted", summary)}${dur}`;
+					const withoutHint = `${prefix}${theme.fg("muted", summary)}${dur}`;
 					return [truncateToWidth(withoutHint, usable, "…")];
 				});
 			},

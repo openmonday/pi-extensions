@@ -320,6 +320,7 @@ export function toolCallSummary(toolName: string, rawArgs: unknown, cwd?: string
 		const badges: string[] = [];
 		if (args.run_in_background === true) badges.push("background");
 		if (typeof args.model === "string" && args.model.trim()) badges.push(oneLine(args.model, 32));
+		if (typeof args.thinking === "string" && args.thinking.trim()) badges.push(oneLine(args.thinking, 16));
 		if (args.inherit_context === true) badges.push("forked");
 		return {
 			title: "Subagent",
