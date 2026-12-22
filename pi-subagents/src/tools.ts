@@ -398,10 +398,11 @@ export function createSteerTool(manager: SubagentManager) {
 
 const ParticipantSchema = Type.Object({
   name: Type.String({
-    description: 'Short unique handle used for @mentions (letters, digits, "_", "-"), e.g. "architect" or "reviewer".',
+    description: 'Short unique handle used for @mentions (letters, digits, "_", "-"), e.g. "coder", "architect", or "reviewer".',
   }),
   role: Type.String({
-    description: "Clear responsibility in the discussion, e.g. proposer, critical reviewer, security auditor.",
+    description:
+      "Free-form responsibility injected into this participant's room prompt (not a fixed enum), e.g. implementer (edits code & runs tests), critical code reviewer, architect, or security auditor.",
   }),
   mode: Type.Optional(
     Type.String({ description: "Optional mode preset name (reuses configured model, thinking, prompt, and tools)." }),
@@ -426,12 +427,14 @@ export function createDiscussTool(
   return defineTool({
     name: "discuss",
     label: "Discuss",
-    promptSnippet: "Launch 2+ subagents (optionally different models/modes) in a shared room to iterate and return a consensus solution.",
+    promptSnippet:
+      "Run 2+ subagents in a shared room for design debates or implementer-plus-reviewer coding loops until consensus.",
     description:
-      "Start a multi-subagent discussion room where 2 or more named subagents (often different models or modes) " +
-      "collaborate on a shared board via `post_room`, cross-checking and iterating autonomously until they reach consensus, " +
-      "escalate a decision, or hit max_rounds. Only the agreed solution and a concise discussion log are returned to keep your context clean; " +
-      "the first participant starts the discussion.",
+      "Start a multi-subagent collaboration room where 2 or more named subagents (often different models or modes) " +
+      "work together on a shared board via `post_room` until they reach consensus, escalate a decision, or hit max_rounds. " +
+      "Supports both design/planning debates (e.g. read-only `plan` mode) and hands-on coding + review loops " +
+      "(e.g. one implementer in `code` mode editing files & running tests, paired with a reviewer in `plan` mode inspecting changes and requesting fixes until approved). " +
+      "Only the agreed outcome and a concise log are returned to keep your context clean; the first participant starts the loop.",
     renderShell: "self",
     parameters: Type.Object({
       description: Type.String({ description: "Short topic title shown in the UI." }),
