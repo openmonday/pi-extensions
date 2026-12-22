@@ -39,6 +39,7 @@ import {
 	type ToolStatus,
 	failureSummaryText,
 	formatToolDuration,
+	humanizeToolLabel,
 	oneLine,
 	outputLineCount,
 	renderToolTitle,
@@ -169,13 +170,23 @@ function collapsedTail(tool: ToolLike, status: ToolStatus, theme: Theme): { text
 			const lines = outputLineCount(textFromResult(result));
 			if (lines > 0) parts.push(`${lines} ${lines === 1 ? "line" : "lines"}`);
 		}
-		if (lower === "subagent" || lower === "agent") {
-			const details = result?.details as { activity?: unknown; toolUses?: unknown } | undefined;
+		if (SUBAGENT_TOOL_NAMES.has(lower)) {
+			const details = result?.details as
+				| { activity?: unknown; activityTarget?: unknown; toolUses?: unknown; durationMs?: unknown }
+				| undefined;
 			if (typeof details?.activity === "string" && details.activity.trim()) {
-				parts.push(`${details.activity.trim()}…`);
+				const label = humanizeToolLabel(details.activity.trim());
+				const target =
+					typeof details.activityTarget === "string" && details.activityTarget.trim()
+						? ` ${oneLine(details.activityTarget, 28)}`
+						: "";
+				parts.push(`${label}${target}…`);
 			}
 			if (typeof details?.toolUses === "number" && details.toolUses > 0) {
 				parts.push(`${details.toolUses} tool use${details.toolUses === 1 ? "" : "s"}`);
+			}
+			if (typeof details?.durationMs === "number" && details.durationMs >= 1000) {
+				parts.push(formatToolDuration(details.durationMs));
 			}
 		}
 	} else if (status === "error" || status === "halted") {
@@ -223,11 +234,22 @@ function collapsedTail(tool: ToolLike, status: ToolStatus, theme: Theme): { text
 				: 0;
 			if (calls > 0) parts.push(`${calls} call${calls === 1 ? "" : "s"}`);
 		} else if (SUBAGENT_TOOL_NAMES.has(lower)) {
-			const d = result.details as { toolUses?: unknown; agentId?: unknown } | undefined;
+			const d = result.details as
+				| { toolUses?: unknown; agentId?: unknown; activity?: unknown; activityTarget?: unknown; backgroundReason?: unknown }
+				| undefined;
 			if (status === "launched") {
-				parts.push(d?.agentId ? `background · ${d.agentId}` : "background");
+				const kind = d?.backgroundReason === "user_message" ? "moved to background" : "background";
+				parts.push(d?.agentId ? `${kind} · ${d.agentId}` : kind);
 			} else if (status === "active") {
-				parts.push("Still running");
+				const active =
+					typeof d?.activity === "string" && d.activity.trim()
+						? `${humanizeToolLabel(d.activity.trim())}${
+								typeof d.activityTarget === "string" && d.activityTarget.trim()
+									? ` ${oneLine(d.activityTarget, 24)}`
+									: ""
+							}`
+						: "";
+				parts.push(active ? `Still running · ${active}` : "Still running");
 			} else if (typeof d?.toolUses === "number" && d.toolUses > 0) {
 				parts.push(`${d.toolUses} tool use${d.toolUses === 1 ? "" : "s"}`);
 			}
@@ -442,9 +464,11 @@ export class ToolGroupComponent extends Container {
 				? "error"
 				: counts.pending > 0
 					? "dim"
-					: counts.success > 0
-						? "success"
-						: "dim";
+					: counts.launched > 0 || counts.active > 0
+						? "accent"
+						: counts.success > 0
+							? "success"
+							: "dim";
 
 		const countText = summarizeGroupCounts(counts, theme);
 		const duration = totalDurationText(tools, counts.pending, theme);

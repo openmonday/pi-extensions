@@ -36,7 +36,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 
 type ToolRenderContext = Parameters<NonNullable<ToolRenderers["renderResult"]>>[3];
-import { type Component, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { type Component, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import {
 	type DiffRow,
 	parseDiff,
@@ -54,6 +54,7 @@ import {
 	classifyToolFailure,
 	failureSummaryText,
 	formatToolDuration,
+	humanizeToolLabel,
 	isLikelyQuietCommand,
 	isUserHaltedFailure,
 	oneLine,
@@ -391,18 +392,39 @@ function renderCodemodeTree(
 }
 
 // ── subagent structured progress (`pi-subagents` AgentDetails) ───────────────
+type SubagentToolTrace = {
+	name?: unknown;
+	target?: unknown;
+	status?: unknown;
+	durationMs?: unknown;
+};
+
 type SubagentDetails = {
 	agentId?: unknown;
+	description?: unknown;
 	status?: unknown;
 	toolUses?: unknown;
 	durationMs?: unknown;
+	model?: unknown;
 	activity?: unknown;
+	activityTarget?: unknown;
+	activityDurationMs?: unknown;
+	recentTools?: unknown;
+	backgroundReason?: unknown;
 	error?: unknown;
 };
 
-function renderSubagentCollapsed(details: SubagentDetails, theme: Theme): Component | undefined {
-	if (typeof details.status !== "string") return undefined;
-	const status = details.status;
+const SUBAGENT_COLLAPSED_TRACES = 4;
+const SUBAGENT_EXPANDED_OUTPUT_LINES = 60;
+
+function formatSubagentActivity(details: SubagentDetails): string | undefined {
+	if (typeof details.activity !== "string" || !details.activity.trim()) return undefined;
+	const name = humanizeToolLabel(details.activity.trim());
+	const target = typeof details.activityTarget === "string" && details.activityTarget.trim() ? oneLine(details.activityTarget, 52) : "";
+	return target ? `${name} ${target}` : name;
+}
+
+function formatSubagentStats(details: SubagentDetails): string {
 	const parts: string[] = [];
 	if (typeof details.toolUses === "number" && details.toolUses > 0) {
 		parts.push(`${details.toolUses} tool use${details.toolUses === 1 ? "" : "s"}`);
@@ -410,26 +432,230 @@ function renderSubagentCollapsed(details: SubagentDetails, theme: Theme): Compon
 	if (typeof details.durationMs === "number" && details.durationMs >= 0) {
 		parts.push(formatToolDuration(details.durationMs));
 	}
-	const stats = parts.join(" · ");
+	return parts.join(" · ");
+}
+
+function parseSubagentTraces(raw: unknown): SubagentToolTrace[] {
+	return Array.isArray(raw) ? (raw as SubagentToolTrace[]) : [];
+}
+
+function renderSubagentTraceLines(
+	traces: SubagentToolTrace[],
+	totalToolUses: number,
+	maxVisible: number,
+	usable: number,
+	theme: Theme,
+	hasFooter: boolean,
+): string[] {
+	const visible = traces.length > maxVisible ? traces.slice(-maxVisible) : traces;
+	const hidden = Math.max(0, totalToolUses - visible.length);
+	const rows: string[] = [];
+	if (hidden > 0) {
+		rows.push(`${TREE_INDENT}${theme.fg("dim", `├ … ${hidden} earlier tool call${hidden === 1 ? "" : "s"}`)}`);
+	}
+	for (let i = 0; i < visible.length; i++) {
+		const trace = visible[i]!;
+		const isLast = !hasFooter && i === visible.length - 1;
+		const branch = isLast ? "└ " : "├ ";
+		const status = String(trace.status ?? "done");
+		const icon =
+			status === "error"
+				? theme.fg("error", "✗")
+				: status === "running"
+					? theme.fg("accent", spinnerGlyph())
+					: theme.fg("success", "✓");
+		const name = typeof trace.name === "string" && trace.name ? humanizeToolLabel(trace.name) : "Tool";
+		const target = typeof trace.target === "string" && trace.target.trim() ? oneLine(trace.target, 56) : undefined;
+		const dur =
+			typeof trace.durationMs === "number" && trace.durationMs >= 200
+				? ` · ${formatToolDuration(trace.durationMs)}`
+				: "";
+		const prefix = `${TREE_INDENT}${theme.fg("dim", branch)}${icon} `;
+		const budget = Math.max(10, usable - visibleWidth(prefix));
+		const title = renderToolTitle(
+			{ title: name, target },
+			budget,
+			theme,
+			dur ? { text: dur, styled: theme.fg("dim", dur) } : undefined,
+		);
+		rows.push(`${prefix}${title}`);
+	}
+	return rows;
+}
+
+function renderSubagentCollapsed(
+	details: SubagentDetails,
+	options: { isPartial: boolean; text: string; theme: Theme; context: ToolRenderContext | undefined },
+): Component | undefined {
+	if (typeof details.status !== "string") return undefined;
+	const { theme, context } = options;
+	const status = details.status;
+	const stats = formatSubagentStats(details);
 	const tail = (head: string) => (stats ? `${head} · ${stats}` : head);
+	const activity = formatSubagentActivity(details);
+	const traces = parseSubagentTraces(details.recentTools);
 
 	if (status === "running") {
-		const activity = typeof details.activity === "string" && details.activity.trim() ? `${details.activity.trim()}…` : "Working…";
-		return cachedComponent(() => [`${RESULT_PREFIX}${theme.fg("muted", tail(activity))}`], true);
+		if (traces.length > 0) {
+			const totalUses = typeof details.toolUses === "number" ? details.toolUses : traces.length;
+			const model = typeof details.model === "string" && details.model ? ` · ${details.model}` : "";
+			return cachedComponent((width) => {
+				const usable = viewportWidth(width);
+				const footerStats = stats || "Working…";
+				const rows = renderSubagentTraceLines(traces, totalUses, SUBAGENT_COLLAPSED_TRACES, usable, theme, true);
+				rows.push(
+					truncateToWidth(
+						`${TREE_INDENT}${theme.fg("dim", "└ ")}${theme.fg("muted", footerStats)}${theme.fg("dim", model)}`,
+						usable,
+						"…",
+					),
+				);
+				return rows;
+			}, true);
+		}
+		const label = activity ? `${activity}…` : "Working…";
+		return cachedComponent(
+			(width) => [truncateToWidth(`${RESULT_PREFIX}${theme.fg("muted", tail(label))}`, viewportWidth(width), "…")],
+			options.isPartial,
+		);
 	}
 	if (status === "background") {
 		const id = typeof details.agentId === "string" && details.agentId ? ` · ID: ${details.agentId}` : "";
-		return cachedComponent(() => [`${RESULT_PREFIX}${theme.fg("muted", tail(`Started in background${id}`))}`]);
+		if (details.backgroundReason === "user_message") {
+			const head = activity ? `Moved to background · ${activity}` : "Moved to background";
+			return cachedComponent((width) => [
+				truncateToWidth(`${RESULT_PREFIX}${theme.fg("muted", `${tail(head)}${id}`)}`, viewportWidth(width), "…"),
+			]);
+		}
+		return cachedComponent((width) => [
+			truncateToWidth(`${RESULT_PREFIX}${theme.fg("muted", tail(`Started in background${id}`))}`, viewportWidth(width), "…"),
+		]);
 	}
 	if (status === "completed" || status === "steered") {
 		const label = status === "steered" ? "Wrapped up (turn limit)" : "Done";
-		return cachedComponent(() => [`${RESULT_PREFIX}${theme.fg("muted", tail(label))}`]);
+		const hasBody = options.text.trim().length > 0;
+		return cachedComponent((width) => {
+			const usable = viewportWidth(width);
+			const base = `${RESULT_PREFIX}${theme.fg("muted", tail(label))}`;
+			const hint = hasBody ? theme.fg("dim", ` · ${expandHint(context)}`) : "";
+			if (hint && visibleWidth(`${base}${hint}`) <= usable) return [`${base}${hint}`];
+			return [truncateToWidth(base, usable, "…")];
+		});
 	}
 	if (status === "stopped") {
-		return cachedComponent(() => [`${RESULT_PREFIX}${theme.fg("dim", tail("Stopped"))}`]);
+		return cachedComponent((width) => [
+			truncateToWidth(`${RESULT_PREFIX}${theme.fg("dim", tail("Stopped"))}`, viewportWidth(width), "…"),
+		]);
 	}
 	const errText = typeof details.error === "string" && details.error.trim() ? oneLine(details.error, 72) : "Failed";
-	return cachedComponent(() => [`${RESULT_PREFIX}${theme.fg("error", tail(`Error: ${errText}`))}`]);
+	return cachedComponent((width) => [
+		truncateToWidth(`${RESULT_PREFIX}${theme.fg("error", tail(`Error: ${errText}`))}`, viewportWidth(width), "…"),
+	]);
+}
+
+function renderSubagentExpanded(
+	details: SubagentDetails,
+	options: { isPartial: boolean; text: string; theme: Theme },
+): Component | undefined {
+	if (typeof details.status !== "string") return undefined;
+	const { theme } = options;
+	const status = details.status;
+	const stats = formatSubagentStats(details);
+	const traces = parseSubagentTraces(details.recentTools);
+	const id = typeof details.agentId === "string" && details.agentId ? details.agentId : "";
+	const model = typeof details.model === "string" && details.model ? details.model : "";
+
+	if (status === "running") {
+		const totalUses = typeof details.toolUses === "number" ? details.toolUses : traces.length;
+		const activity = formatSubagentActivity(details);
+		return cachedComponent((width) => {
+			const usable = viewportWidth(width);
+			const rows: string[] = [];
+			if (traces.length > 0) {
+				rows.push(...renderSubagentTraceLines(traces, totalUses, traces.length, usable, theme, true));
+			}
+			const meta = [activity ? `${activity}…` : "Working…", stats, model, id].filter(Boolean).join(" · ");
+			const lead = traces.length > 0 ? `${TREE_INDENT}${theme.fg("dim", "└ ")}` : RESULT_PREFIX;
+			rows.push(truncateToWidth(`${lead}${theme.fg("muted", meta)}`, usable, "…"));
+			return rows;
+		}, options.isPartial);
+	}
+
+	const isError = status === "error";
+	const metaParts = [
+		status === "completed"
+			? "Done"
+			: status === "stopped"
+				? "Stopped"
+				: status === "background"
+					? details.backgroundReason === "user_message"
+						? "Moved to background"
+						: "Started in background"
+					: `Error: ${typeof details.error === "string" && details.error.trim() ? oneLine(details.error, 72) : "Failed"}`,
+		stats,
+		model,
+		id,
+	].filter(Boolean);
+
+	return cachedComponent((width) => {
+		const usable = viewportWidth(width);
+		const rows: string[] = [];
+		const rail = `${TREE_INDENT}${theme.fg("dim", "│ ")}`;
+		const pad = `${TREE_INDENT}  `;
+		const innerWidth = Math.max(10, usable - visibleWidth(pad));
+
+		if (traces.length > 0) {
+			rows.push(truncateToWidth(`${TREE_INDENT}${theme.fg("dim", "├ ")}${theme.fg("muted", "Tools")}`, usable, ""));
+			for (const trace of traces) {
+				const st = String(trace.status ?? "done");
+				const icon =
+					st === "error"
+						? theme.fg("error", "✗")
+						: st === "running"
+							? theme.fg("accent", spinnerGlyph())
+							: theme.fg("success", "✓");
+				const name = typeof trace.name === "string" && trace.name ? humanizeToolLabel(trace.name) : "Tool";
+				const target = typeof trace.target === "string" && trace.target.trim() ? ` ${oneLine(trace.target, 60)}` : "";
+				const dur =
+					typeof trace.durationMs === "number" && trace.durationMs >= 200
+						? theme.fg("dim", ` · ${formatToolDuration(trace.durationMs)}`)
+						: "";
+				rows.push(truncateToWidth(`${rail}${icon} ${theme.fg("muted", `${name}${target}`)}${dur}`, usable, "…"));
+			}
+			rows.push(`${TREE_INDENT}${theme.fg("dim", "│")}`);
+		}
+
+		const headerColor = isError ? "error" : status === "stopped" ? "dim" : "muted";
+		rows.push(
+			truncateToWidth(
+				`${TREE_INDENT}${theme.fg("dim", "└ ")}${theme.fg(headerColor, metaParts.join(" · "))}`,
+				usable,
+				"…",
+			),
+		);
+
+		const cleaned = options.text.replace(/\r\n?/g, "\n").replace(/\n+$/, "");
+		if (!cleaned) return rows;
+
+		const rawLines = cleaned.split("\n");
+		const capped = rawLines.slice(0, SUBAGENT_EXPANDED_OUTPUT_LINES);
+		const color = isError ? "error" : "toolOutput";
+		for (const line of capped) {
+			for (const wrapped of wrapTextWithAnsi(theme.fg(color, line), innerWidth)) {
+				rows.push(truncateToWidth(`${pad}${wrapped}`, usable, ""));
+			}
+		}
+		if (rawLines.length > SUBAGENT_EXPANDED_OUTPUT_LINES) {
+			rows.push(
+				truncateToWidth(
+					`${pad}${theme.fg("dim", `… ${rawLines.length - SUBAGENT_EXPANDED_OUTPUT_LINES} more lines`)}`,
+					usable,
+					"",
+				),
+			);
+		}
+		return rows;
+	});
 }
 
 // ── collapsed single-line result summary ─────────────────────────────────────
@@ -481,6 +707,8 @@ const OWNED_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"ask_user_question",
 	"subagent",
 	"agent",
+	"get_subagent_result",
+	"steer_subagent",
 ]);
 
 // ── public resolver ──────────────────────────────────────────────────────────
@@ -558,10 +786,20 @@ export function createToolRenderers(): ToolRendererResolver {
 
 				// Subagent structured progress (`pi-subagents` AgentDetails).
 				if (SUBAGENT_TOOL_NAMES.has(lower) && result.details && typeof result.details === "object") {
-					if (!options.expanded) {
-						const sub = renderSubagentCollapsed(result.details as SubagentDetails, theme);
-						if (sub) return sub;
-					}
+					const text = textFromResult(result as { content?: unknown });
+					const sub = options.expanded
+						? renderSubagentExpanded(result.details as SubagentDetails, {
+								isPartial: options.isPartial,
+								text,
+								theme,
+							})
+						: renderSubagentCollapsed(result.details as SubagentDetails, {
+								isPartial: options.isPartial,
+								text,
+								theme,
+								context,
+							});
+					if (sub) return sub;
 				}
 
 				// Codemode: nested call tree while running or collapsed; full Input/Output when expanded.

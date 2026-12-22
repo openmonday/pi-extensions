@@ -49,6 +49,8 @@ const TOOL_LABEL_OVERRIDES: Readonly<Record<string, string>> = {
 	agent: "Subagent",
 	agents: "Subagents",
 	subagent: "Subagent",
+	get_subagent_result: "Subagent Result",
+	steer_subagent: "Steer Subagent",
 	ask_user: "Ask User",
 	ask_user_question: "Ask User",
 };
@@ -315,12 +317,34 @@ export function toolCallSummary(toolName: string, rawArgs: unknown, cwd?: string
 					: typeof args.prompt === "string" && args.prompt
 						? oneLine(args.prompt, 100)
 						: undefined;
-		return { title: "Subagent", target };
+		const badges: string[] = [];
+		if (args.run_in_background === true) badges.push("background");
+		if (typeof args.model === "string" && args.model.trim()) badges.push(oneLine(args.model, 32));
+		if (args.inherit_context === true) badges.push("forked");
+		return {
+			title: "Subagent",
+			target,
+			detail: badges.length > 0 ? ` (${badges.join(" · ")})` : undefined,
+		};
 	}
 
-	if (lower === "get_subagent_result" || lower === "steer_subagent") {
+	if (lower === "get_subagent_result") {
 		const id = typeof args.id === "string" && args.id ? shortId(args.id) : undefined;
-		return { title: humanizeToolLabel(toolName), target: id };
+		return {
+			title: humanizeToolLabel(toolName),
+			target: id,
+			detail: args.wait === true ? " (wait)" : undefined,
+		};
+	}
+
+	if (lower === "steer_subagent") {
+		const id = typeof args.id === "string" && args.id ? shortId(args.id) : undefined;
+		const preview = typeof args.message === "string" && args.message.trim() ? oneLine(args.message, 48) : undefined;
+		return {
+			title: humanizeToolLabel(toolName),
+			target: id,
+			detail: preview ? ` · ${preview}` : undefined,
+		};
 	}
 
 	if (lower === "mcp") {

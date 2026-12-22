@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import {
 	AssistantMessageComponent,
@@ -33,6 +36,7 @@ import piUi, {
 	formatSummary,
 	formatToolDuration,
 	formatUserMessageLines,
+	toolCallSummary,
 	headerSceneWidth,
 	cacheHitRate,
 	contextGauge,
@@ -238,12 +242,21 @@ test("defers pi.getSettings() until session_start and merges overrides on top", 
 });
 
 test("loads cleanly through Pi's extension loader without calling action methods", async () => {
-	const result = await discoverAndLoadExtensions([new URL("../src/index.ts", import.meta.url).pathname], process.cwd());
-	assert.deepEqual(result.errors, []);
-	assert.equal(result.extensions.length, 1);
-	assert.deepEqual([...result.extensions[0]!.commands.keys()], ["context"]);
-	assert.equal(result.extensions[0]!.toolRenderers?.length, 1);
-	assert.deepEqual([...result.extensions[0]!.handlers.keys()], ["session_start", "session_shutdown"]);
+	const isolatedDir = mkdtempSync(join(tmpdir(), "pi-ui-loader-"));
+	try {
+		const result = await discoverAndLoadExtensions(
+			[new URL("../src/index.ts", import.meta.url).pathname],
+			isolatedDir,
+			isolatedDir,
+		);
+		assert.deepEqual(result.errors, []);
+		assert.equal(result.extensions.length, 1);
+		assert.deepEqual([...result.extensions[0]!.commands.keys()], ["context"]);
+		assert.equal(result.extensions[0]!.toolRenderers?.length, 1);
+		assert.deepEqual([...result.extensions[0]!.handlers.keys()], ["session_start", "session_shutdown"]);
+	} finally {
+		rmSync(isolatedDir, { recursive: true, force: true });
+	}
 });
 
 test("every moon design keeps a constant row count, adapts to width, and loops smoothly", () => {
@@ -651,6 +664,100 @@ test("tool cards restore 46be1b6 self-shell style across built-in, MCP, codemode
 		).render(80).join("\n"),
 	);
 	assert.match(subLines, /⎿ Done · 4 tool uses · 6\.5s/);
+
+	// Subagent call badges, steer preview, running trace tree (collapsed + expanded), and auto-background status.
+	assert.deepEqual(
+		toolCallSummary("subagent", { description: "audit", run_in_background: true, model: "haiku", inherit_context: true }),
+		{ title: "Subagent", target: "audit", detail: " (background · haiku · forked)" },
+	);
+	assert.deepEqual(
+		toolCallSummary("get_subagent_result", { id: "a1b2c3d4", wait: true }),
+		{ title: "Subagent Result", target: "a1b2c3d4", detail: " (wait)" },
+	);
+	assert.deepEqual(
+		toolCallSummary("steer_subagent", { id: "a1b2c3d4", message: "wrap up now" }),
+		{ title: "Steer Subagent", target: "a1b2c3d4", detail: " · wrap up now" },
+	);
+
+	const runningSubDetails = {
+		agentId: "a1b2c3d4",
+		status: "running",
+		toolUses: 3,
+		durationMs: 14_000,
+		model: "sonnet-4-5",
+		activity: "bash",
+		activityTarget: "npm test",
+		recentTools: [
+			{ name: "read", target: "src/index.ts", status: "done", durationMs: 120 },
+			{ name: "bash", target: "npm test", status: "running", durationMs: 9000 },
+		],
+	};
+	const runningCollapsed = plain(
+		sub!.renderResult!(
+			{ details: runningSubDetails, content: [{ type: "text", text: "Running…" }] },
+			{ expanded: false, isPartial: true },
+			theme as never,
+			{ args: { description: "inspect codebase" } } as never,
+		).render(90).join("\n"),
+	);
+	assert.match(runningCollapsed, /earlier tool call/);
+	assert.match(runningCollapsed, /Read src\/index\.ts/);
+	assert.match(runningCollapsed, /Bash npm test/);
+	assert.match(runningCollapsed, /3 tool uses · 14\.0s/);
+
+	const runningExpanded = plain(
+		sub!.renderResult!(
+			{ details: runningSubDetails, content: [{ type: "text", text: "Running…" }] },
+			{ expanded: true, isPartial: true },
+			theme as never,
+			{ args: { description: "inspect codebase" } } as never,
+		).render(90).join("\n"),
+	);
+	assert.match(runningExpanded, /Bash npm test/);
+	assert.doesNotMatch(runningExpanded, /Pending…/);
+
+	const movedToBg = plain(
+		sub!.renderResult!(
+			{
+				details: {
+					agentId: "a1b2c3d4",
+					status: "background",
+					backgroundReason: "user_message",
+					activity: "bash",
+					activityTarget: "npm test",
+					toolUses: 2,
+					durationMs: 12_000,
+				},
+				content: [{ type: "text", text: "Moved to background" }],
+			},
+			{ expanded: false, isPartial: false },
+			theme as never,
+			{ args: { description: "inspect codebase" } } as never,
+		).render(100).join("\n"),
+	);
+	assert.match(movedToBg, /Moved to background · Bash npm test · 2 tool uses · 12\.0s · ID: a1b2c3d4/);
+
+	const settledExpanded = plain(
+		sub!.renderResult!(
+			{
+				details: {
+					agentId: "a1b2c3d4",
+					status: "completed",
+					toolUses: 2,
+					durationMs: 5000,
+					recentTools: [{ name: "read", target: "src/index.ts", status: "done", durationMs: 250 }],
+				},
+				content: [{ type: "text", text: "Final answer body" }],
+			},
+			{ expanded: true, isPartial: false },
+			theme as never,
+			{ args: { description: "inspect codebase" } } as never,
+		).render(90).join("\n"),
+	);
+	assert.match(settledExpanded, /├ Tools/);
+	assert.match(settledExpanded, /Read src\/index\.ts/);
+	assert.match(settledExpanded, /└ Done · 2 tool uses · 5\.0s · a1b2c3d4/);
+	assert.match(settledExpanded, /Final answer body/);
 
 	// Path & failure utilities.
 	assert.equal(displayPath("/repo/src/deep/file.ts", "/repo"), "src/deep/file.ts");
