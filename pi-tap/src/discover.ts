@@ -1,7 +1,6 @@
 // Fetch the model list a key can see: first in the provider's own protocol, then
 // the OpenAI format at the site's /v1 (what new-api / one-api / sub2api relays expose).
 import type { RemoteMeta } from "./build.ts";
-import type { ApiKind } from "./config.ts";
 
 export interface RemoteModel extends RemoteMeta {
   id: string;
@@ -60,25 +59,30 @@ export function parseGoogleList(body: any): RemoteModel[] {
 /** Site root: baseUrl without a trailing /v1 or /v1beta. */
 export const siteRoot = (baseUrl: string) => baseUrl.replace(/\/+$/, "").replace(/\/(v1beta|v1)$/i, "");
 
-export async function fetchRemoteModels(baseUrl: string, api: ApiKind, apiKey: string, opts: DiscoverOptions = {}): Promise<RemoteList> {
+export async function fetchRemoteModels(baseUrl: string, api: string, apiKey: string, opts: DiscoverOptions = {}): Promise<RemoteList> {
   const base = baseUrl.replace(/\/+$/, "");
   const openai = async (url: string): Promise<RemoteList> => ({ models: parseOpenAIList(await getJson(url, { authorization: `Bearer ${apiKey}` }, opts)), via: "openai", url });
-  const own: Record<ApiKind, () => Promise<RemoteList>> = {
-    "openai-completions": () => openai(`${base}/models`),
-    "openai-responses": () => openai(`${base}/models`),
-    "anthropic-messages": async () => {
-      const url = `${base}/v1/models?limit=1000`;
-      const body = await getJson(url, { "x-api-key": apiKey, authorization: `Bearer ${apiKey}`, "anthropic-version": "2023-06-01" }, opts);
-      return { models: parseOpenAIList(body), via: "anthropic", url };
-    },
-    "google-generative-ai": async () => {
-      const url = `${base}/models?pageSize=1000`;
-      return { models: parseGoogleList(await getJson(url, { "x-goog-api-key": apiKey }, opts)), via: "google", url };
-    },
+  const primary = (): Promise<RemoteList> => {
+    if (api === "anthropic-messages") {
+      return (async () => {
+        const url = `${base}/v1/models?limit=1000`;
+        const body = await getJson(url, { "x-api-key": apiKey, authorization: `Bearer ${apiKey}`, "anthropic-version": "2023-06-01" }, opts);
+        return { models: parseOpenAIList(body), via: "anthropic", url };
+      })();
+    }
+    if (api === "google-generative-ai") {
+      return (async () => {
+        const url = `${base}/models?pageSize=1000`;
+        return { models: parseGoogleList(await getJson(url, { "x-goog-api-key": apiKey }, opts)), via: "google", url };
+      })();
+    }
+    return openai(`${base}/models`);
   };
-  const attempts: Array<[string, () => Promise<RemoteList>]> = [[api, own[api]]];
+  const attempts: Array<[string, () => Promise<RemoteList>]> = [[api, primary]];
   const fallback = `${siteRoot(base)}/v1/models`;
-  if (fallback !== `${base}/models`) attempts.push(["openai", () => openai(fallback)]);
+  if (fallback !== `${base}/models` || api === "anthropic-messages" || api === "google-generative-ai") {
+    attempts.push(["openai", () => openai(fallback)]);
+  }
 
   const errors: string[] = [];
   for (const [via, attempt] of attempts) {

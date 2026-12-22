@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildModel, looksLikeChatModel, mergeExisting } from "../src/build.ts";
-import { type CatalogModel, findOfficial, normalizeId, prepareCatalog, scaleCost } from "../src/catalog.ts";
+import { buildModel, looksLikeChatModel, looksLikeImageModel, mergeExisting } from "../src/build.ts";
+import { type CatalogModel, findOfficial, formatPrice, normalizeId, prepareCatalog, scaleCost } from "../src/catalog.ts";
 import { parsePresets, parseProviders, PRESETS_TEXT, PROVIDERS_TEXT } from "../src/config.ts";
 import { currentMultiplier, withPresets } from "../src/flow.ts";
 import { siteRoot } from "../src/discover.ts";
@@ -51,8 +51,17 @@ test("findOfficial prefers first-party providers and normalizes ids", () => {
 test("providers.json parses and validates", () => {
   assert.deepEqual(parseProviders(PROVIDERS_TEXT), []);
   assert.deepEqual(parseProviders(`{ "fan-claude": { "name": "Fan", "baseUrl": "https://api.fan/", "api": "anthropic-messages" } }`), [
-    { id: "fan-claude", name: "Fan", baseUrl: "https://api.fan", api: "anthropic-messages" },
+    { id: "fan-claude", name: "Fan", baseUrl: "https://api.fan", api: "anthropic-messages", type: "chat" },
   ]);
+  assert.deepEqual(parseProviders(`{ "fan-img": { "baseUrl": "https://api.fan/v1beta/", "api": "google-gemini-images" } }`), [
+    { id: "fan-img", name: undefined, baseUrl: "https://api.fan/v1beta", api: "google-gemini-images", type: "image" },
+  ]);
+  assert.deepEqual(parseProviders(`{ "custom-img": { "baseUrl": "https://api.fan/v1", "api": "my-custom-image-api", "type": "image" } }`), [
+    { id: "custom-img", name: undefined, baseUrl: "https://api.fan/v1", api: "my-custom-image-api", type: "image" },
+  ]);
+  assert.throws(() => parseProviders(`{ "x": { "baseUrl": "https://a", "api": "my-custom-image-api" } }`), /"x" needs "api"/);
+  assert.throws(() => parseProviders(`{ "x": { "baseUrl": "https://a", "api": "pi-image" } }`), /"x" needs "api"/);
+  assert.throws(() => parseProviders(`{ "x": { "baseUrl": "https://a", "api": "openai-completions", "type": "image" } }`), /cannot use chat/);
   assert.throws(() => parseProviders(`{ "x": { "baseUrl": "api.fan", "api": "openai-completions" } }`), /"x" needs "baseUrl"/);
   assert.throws(() => parseProviders(`{ "x": { "baseUrl": "https://a" } }`), /"x" needs "api"/);
 });
@@ -62,6 +71,13 @@ test("model-presets.json parses, validates and sits on top of pi's config", () =
   assert.throws(() => parsePresets(`{ "x": { "api": "bogus" } }`), /"x": "api"/);
   assert.throws(() => parsePresets(`{ "x": { "baseUrl": "https://a" } }`), /providers.json/);
   assert.throws(() => parsePresets(`{ "x": { "cost": { "input": 1 } } }`), /"x": "cost"/);
+  assert.throws(() => parsePresets(`{ "x": { "cost": { "imageOutput": 40 } } }`), /"x": "cost"/);
+  assert.throws(() => parsePresets(`{ "x": { "type": "chat", "cost": { "imageOutput": 40 } } }`), /"x": "cost"/);
+  assert.throws(() => parsePresets(`{ "x": { "input": {} } }`), /"input"/);
+  assert.throws(() => parsePresets(`{ "x": { "cost": { "input": -1, "output": 2 } } }`), /finite number >= 0/);
+  assert.throws(() => parsePresets(`{ "x": { "type": "image", "output": ["text"] } }`), /"output"/);
+  const imgPresets = parsePresets(`{ "nano-banana-3": { "type": "image", "input": ["text", "image"], "output": ["image"], "cost": { "imageOutput": 40 } } }`);
+  assert.deepEqual(imgPresets[0].cost, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, imageOutput: 40 });
   const all = withPresets(parsePresets(`{ "claude-opus-5-5": { "maxTokens": 1, "cost": { "input": 1, "output": 2 } }, "new-model": { "contextWindow": 5 } }`), catalog);
   const o = findOfficial(all, "[官转]claude-opus-5-5")!;
   assert.equal(o.provider, "model-presets.json");
@@ -75,10 +91,74 @@ test("model-presets.json parses, validates and sits on top of pi's config", () =
 });
 
 test("currentMultiplier reads the ratio when all priced models agree", () => {
-  const off = (id: string) => findOfficial(catalog, id)?.cost;
+  const off = (id: string, type: "chat" | "image" = "chat") => findOfficial(catalog, id, type)?.cost;
   assert.equal(currentMultiplier([{ id: "claude-opus-5-5", cost: { input: 2, output: 10 } }, { id: "gpt-6.2-sol", cost: { input: 1, output: 5 } }, { id: "x" }], off), 0.5);
   assert.equal(currentMultiplier([{ id: "claude-opus-5-5", cost: { input: 2, output: 10 } }, { id: "gpt-6.2-sol", cost: { input: 2, output: 5 } }], off), undefined);
+  const imgOff = (_id: string, type: "chat" | "image") => (type === "image" ? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, imageOutput: 40 } : undefined);
+  assert.equal(currentMultiplier([{ id: "gpt-image-2", type: "image", cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, imageOutput: 20 } }], imgOff), 0.5);
+  const equalOff = () => ({ input: 100, output: 100, cacheRead: 0, cacheWrite: 0 });
+  assert.equal(
+    currentMultiplier([
+      { id: "a", cost: { input: 100, output: 100 } },
+      { id: "b", cost: { input: 100.01, output: 100.01 } },
+    ], equalOff),
+    undefined,
+  );
+  assert.equal(
+    currentMultiplier([
+      { id: "a", cost: scaleCost({ input: 100, output: 100, cacheRead: 0, cacheWrite: 0 }, 1 / 3) },
+      { id: "b", cost: scaleCost({ input: 100, output: 100, cacheRead: 0, cacheWrite: 0 }, 1 / 3) },
+    ], equalOff),
+    0.3333,
+  );
   assert.equal(siteRoot("https://a.b/v1beta/"), "https://a.b");
+});
+
+test("image models: buildModel, formatPrice, findOfficial type isolation, looksLikeImageModel", () => {
+  const imgCatalog = prepareCatalog(
+    [
+      ...ALL,
+      {
+        provider: "google",
+        id: "nano-banana-3",
+        type: "image",
+        api: "google-gemini-images",
+        input: ["text", "image"],
+        output: ["image"],
+        inputLimits: { maxImages: 4 },
+        cost: { input: 2, output: 12, cacheRead: 0, cacheWrite: 0, imageOutput: 120 },
+      },
+    ],
+    new Set(["mine"]),
+  );
+  assert.equal(findOfficial(imgCatalog, "nano-banana-3", "chat"), undefined);
+  const off = findOfficial(imgCatalog, "nano-banana-3", "image")!;
+  assert.equal(off.provider, "google");
+  const built = buildModel({
+    id: "nano-banana-3",
+    api: "openai-images",
+    type: "image",
+    official: off,
+    remote: { contextWindow: 999999, maxTokens: 99999 },
+    cost: scaleCost(off.cost!, 0.5),
+  });
+  assert.deepEqual(Object.keys(built).slice(0, 4), ["id", "name", "type", "api"]);
+  assert.equal(built.type, "image");
+  assert.equal(built.api, "openai-images"); // relay api wins
+  assert.deepEqual(built.input, ["text", "image"]);
+  assert.deepEqual(built.output, ["image"]);
+  assert.deepEqual(built.inputLimits, { maxImages: 4 });
+  assert.equal(built.contextWindow, undefined);
+  assert.equal(built.maxTokens, undefined);
+  assert.equal(built.reasoning, undefined);
+  assert.equal(formatPrice({ input: 5, output: 25 }), "$5 / $25");
+  assert.equal(formatPrice({ input: 0, output: 0, imageOutput: 40 }), "$40 img");
+  assert.equal(formatPrice({ input: 2, output: 12, imageOutput: 120 }), "$2 / $12 / $120 img");
+  assert.equal(looksLikeImageModel("nano-banana-3"), true);
+  assert.equal(looksLikeImageModel("gemini-2.5-flash-image"), true);
+  assert.equal(looksLikeImageModel("gpt-image-2"), true);
+  assert.equal(looksLikeImageModel("text-image-embedding"), false);
+  assert.equal(looksLikeImageModel("claude-opus-5-5"), false);
 });
 
 test("buildModel layers defaults, catalog and price", () => {
@@ -112,6 +192,6 @@ test("mergeExisting refreshes computed fields, keeps the name and extra fields",
 });
 
 test("looksLikeChatModel filters obvious non-chat models", () => {
-  for (const id of ["text-embedding-3-large", "whisper-1", "dall-e-3", "gpt-image-2", "tts-1", "sora-2"]) assert.equal(looksLikeChatModel(id), false, id);
+  for (const id of ["text-embedding-3-large", "whisper-1", "dall-e-3", "gpt-image-2", "nano-banana-3", "gemini-2.5-flash-image", "text-image-embedding", "tts-1", "sora-2"]) assert.equal(looksLikeChatModel(id), false, id);
   for (const id of ["gpt-6.2-sol", "claude-opus-5-5", "gemini-4-hydrogen", "deepseek-flash"]) assert.equal(looksLikeChatModel(id), true, id);
 });

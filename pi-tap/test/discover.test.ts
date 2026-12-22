@@ -51,6 +51,9 @@ test("fetchRemoteModels falls back to the site's OpenAI list, and reports both f
   assert.equal(list.via, "openai");
   const bad = fakeFetch(() => ({ status: 401, body: { error: "no" } }));
   await assert.rejects(fetchRemoteModels("https://r.example", "anthropic-messages", "k", { fetchImpl: bad.impl }), /anthropic-messages: HTTP 401[\s\S]*openai: HTTP 401/);
+  const imgList = await fetchRemoteModels("https://r.example/v1beta", "google-gemini-images", "k", { fetchImpl: impl });
+  assert.equal(imgList.via, "openai");
+  assert.equal(imgList.models[0].id, "claude-x");
 });
 
 test("ChecklistState filters, toggles and selects", () => {

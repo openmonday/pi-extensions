@@ -3,46 +3,87 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { generateTokenFluxImages, registerTokenFluxImageProviders } from "../src/providers.ts";
+import { generateRelayImages, registerImageProviders, stripJsonc } from "../src/providers.ts";
 import { createGenerateImageTool, selectImageModel } from "../src/tool.ts";
 
 const PNG_1X1_B64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
-test("registerTokenFluxImageProviders registers only image-only TokenFlux providers", (t) => {
+test("stripJsonc removes comments and trailing commas while preserving strings", () => {
+  const raw = `{
+    // line comment
+    "url": "https://example.com/v1/*not-a-comment*/", /* block
+    comment */
+    "items": [1, 2,],
+  }`;
+  assert.deepEqual(JSON.parse(stripJsonc(raw)), {
+    url: "https://example.com/v1/*not-a-comment*/",
+    items: [1, 2],
+  });
+  assert.throws(() => JSON.parse(stripJsonc("1/**/2")), SyntaxError);
+  assert.throws(() => stripJsonc('{"a": 1 /* unterminated'), /Unterminated block comment/);
+});
+
+test("registerImageProviders registers protocol-based image providers from JSONC models.json", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pi-image-agent-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(
     join(dir, "models.json"),
-    JSON.stringify({
-      providers: {
+    `{
+      // comments and trailing commas allowed
+      "providers": {
+        "Malformed Models": {
+          "baseUrl": "https://relay.example/v1",
+          "apiKey": "sk-bad",
+          "models": "bad",
+        },
+        "My Gemini Images": {
+          "baseUrl": "https://relay.example/v1beta",
+          "apiKey": "sk-gem",
+          "models": [{ "id": "nano-banana-3", "type": "image", "api": "google-gemini-images", "input": ["text", "image"] },],
+        },
+        "My OpenAI Images": {
+          "baseUrl": "https://relay.example/v1",
+          "apiKey": "sk-oai",
+          "models": [{ "id": "gpt-image-2", "type": "image", "api": "openai-images", "input": ["text"] }],
+        },
         "TokenFlux · Nano Banana": {
-          baseUrl: "https://tokenflux.com/v1",
-          apiKey: "sk-nano",
-          models: [{ id: "nano-banana-3", type: "image", api: "openrouter-images", input: ["text", "image"] }],
+          "baseUrl": "https://tokenflux.com/v1",
+          "apiKey": "sk-legacy",
+          "models": [{ "id": "nano-banana-3", "type": "image", "api": "openrouter-images" }],
         },
-        "TokenFlux · GPT Image": {
-          baseUrl: "https://tokenflux.com/v1",
-          apiKey: "sk-gpt",
-          models: [{ id: "gpt-image-2.6-sunburst", type: "image", api: "openrouter-images", input: ["text"] }],
+        "Mixed Provider": {
+          "baseUrl": "https://relay.example/v1",
+          "apiKey": "sk-mix",
+          "models": [
+            { "id": "gpt-image-2", "type": "image", "api": "openai-images" },
+            { "id": "gpt-6", "type": "chat" }
+          ],
         },
-        "TokenFlux · Claude": {
-          baseUrl: "https://tokenflux.com",
-          apiKey: "sk-claude",
-          models: [{ id: "claude-opus-5-5", type: "chat" }],
+        "Unsupported Image API": {
+          "baseUrl": "https://relay.example/v1",
+          "apiKey": "sk-other",
+          "models": [{ "id": "other", "type": "image", "api": "openrouter-images" }],
+        },
+        "Chat Only": {
+          "baseUrl": "https://relay.example",
+          "apiKey": "sk-chat",
+          "models": [{ "id": "claude-opus-5-5", "type": "chat" }],
         },
       },
-    }),
+    }`,
   );
 
   const registered = new Map();
-  registerTokenFluxImageProviders({ registerProvider: (name, cfg) => registered.set(name, cfg) }, dir);
-  assert.deepEqual([...registered.keys()], ["TokenFlux · Nano Banana", "TokenFlux · GPT Image"]);
-  assert.equal(registered.get("TokenFlux · Nano Banana").models[0].baseUrl, "https://tokenflux.com/v1");
+  registerImageProviders({ registerProvider: (name, cfg) => registered.set(name, cfg) }, dir);
+  assert.deepEqual([...registered.keys()], ["My Gemini Images", "My OpenAI Images", "TokenFlux · Nano Banana"]);
+  assert.equal(registered.get("My Gemini Images").models[0].baseUrl, "https://relay.example/v1beta");
+  assert.equal(typeof registered.get("My Gemini Images").images["google-gemini-images"].generateImages, "function");
+  assert.equal(typeof registered.get("My OpenAI Images").images["openai-images"].generateImages, "function");
   assert.equal(typeof registered.get("TokenFlux · Nano Banana").images["openrouter-images"].generateImages, "function");
 });
 
-test("generateTokenFluxImages routes Nano Banana to Gemini endpoint and GPT Image to OpenAI endpoint", async () => {
+test("generateRelayImages dispatches by api and normalizes baseUrl cleanly", async () => {
   const calls = [];
   const fakeFetch = async (url, init) => {
     const body = JSON.parse(init.body);
@@ -66,57 +107,53 @@ test("generateTokenFluxImages routes Nano Banana to Gemini endpoint and GPT Imag
     };
   };
 
-  const nanoModel = {
-    api: "openrouter-images",
-    provider: "TokenFlux · Nano Banana",
-    id: "nano-banana-3",
-    baseUrl: "https://tokenflux.com/v1",
-  };
-  const nanoRes = await generateTokenFluxImages(
-    nanoModel,
-    { input: [{ type: "text", text: "a red cat" }, { type: "image", data: PNG_1X1_B64, mimeType: "image/png" }] },
-    { apiKey: "sk-nano", aspectRatio: "16:9", size: "2K" },
-    fakeFetch,
-  );
-  assert.equal(nanoRes.stopReason, "stop");
-  assert.equal(nanoRes.output.length, 1);
-  assert.equal(calls[0].url, "https://tokenflux.com/v1beta/models/nano-banana-3:generateContent");
-  assert.deepEqual(calls[0].body.generationConfig.imageConfig, { aspectRatio: "16:9", imageSize: "2K" });
+  for (const baseUrl of ["https://relay.example", "https://relay.example/v1", "https://relay.example/v1beta", "https://relay.example/v1beta/"]) {
+    const res = await generateRelayImages(
+      { api: "google-gemini-images", provider: "Any Relay", id: "nano-banana-3", baseUrl },
+      { input: [{ type: "text", text: "a red cat" }, { type: "image", data: PNG_1X1_B64, mimeType: "image/png" }] },
+      { apiKey: "sk-gem", aspectRatio: "16:9", size: "2K" },
+      fakeFetch,
+    );
+    assert.equal(res.stopReason, "stop");
+    assert.equal(res.output.length, 1);
+    assert.equal(calls.at(-1).url, "https://relay.example/v1beta/models/nano-banana-3:generateContent");
+    assert.deepEqual(calls.at(-1).body.generationConfig.imageConfig, { aspectRatio: "16:9", imageSize: "2K" });
+  }
 
-  const gptModel = {
-    api: "openrouter-images",
-    provider: "TokenFlux · GPT Image",
-    id: "gpt-image-2.6-sunburst",
-    baseUrl: "https://tokenflux.com/v1",
+  const oaiModel = {
+    api: "openai-images",
+    provider: "Any OpenAI Relay",
+    id: "gpt-image-2",
+    baseUrl: "https://relay.example/v1/",
   };
-  const gptErr = await generateTokenFluxImages(
-    gptModel,
+  const oaiErr = await generateRelayImages(
+    oaiModel,
     { input: [{ type: "text", text: "edit" }, { type: "image", data: PNG_1X1_B64, mimeType: "image/png" }] },
-    { apiKey: "sk-gpt" },
+    { apiKey: "sk-oai" },
     fakeFetch,
   );
-  assert.equal(gptErr.stopReason, "error");
-  assert.match(gptErr.errorMessage, /text-to-image/);
+  assert.equal(oaiErr.stopReason, "error");
+  assert.match(oaiErr.errorMessage, /text-to-image/);
 
-  const gptRes = await generateTokenFluxImages(
-    gptModel,
+  const oaiRes = await generateRelayImages(
+    oaiModel,
     { input: [{ type: "text", text: "sunset" }] },
-    { apiKey: "sk-gpt", aspectRatio: "16:9" },
+    { apiKey: "sk-oai", aspectRatio: "16:9" },
     fakeFetch,
   );
-  assert.equal(gptRes.stopReason, "stop");
-  assert.equal(calls[1].url, "https://tokenflux.com/v1/images/generations");
-  assert.equal(calls[1].body.size, "1536x1024");
+  assert.equal(oaiRes.stopReason, "stop");
+  assert.equal(calls.at(-1).url, "https://relay.example/v1/images/generations");
+  assert.equal(calls.at(-1).body.size, "1536x1024");
 });
 
 test("selectImageModel matches default, exact id, provider/id, and reports unknown models", () => {
   const models = [
-    { api: "openrouter-images", provider: "TokenFlux · Nano Banana", id: "nano-banana-3" },
-    { api: "openrouter-images", provider: "TokenFlux · GPT Image", id: "gpt-image-2.6-sunburst" },
+    { api: "google-gemini-images", provider: "Relay · Gemini Images", id: "nano-banana-3" },
+    { api: "openai-images", provider: "Relay · GPT Image", id: "gpt-image-2" },
   ];
   assert.equal(selectImageModel(models).model.id, "nano-banana-3");
-  assert.equal(selectImageModel(models, "gpt-image-2.6-sunburst").model.id, "gpt-image-2.6-sunburst");
-  assert.equal(selectImageModel(models, "TokenFlux · Nano Banana/nano-banana-3").model.id, "nano-banana-3");
+  assert.equal(selectImageModel(models, "gpt-image-2").model.id, "gpt-image-2");
+  assert.equal(selectImageModel(models, "Relay · Gemini Images/nano-banana-3").model.id, "nano-banana-3");
   assert.match(selectImageModel(models, "nonexistent").error, /Available image models/);
   assert.match(selectImageModel([]).error, /No available image models/);
 });
@@ -135,8 +172,8 @@ test("generate_image tool saves output to output_path, reads input_images, and r
       getAvailableOfType: async (type) => {
         assert.equal(type, "image");
         return [
-          { api: "openrouter-images", provider: "TokenFlux · Nano Banana", id: "nano-banana-3" },
-          { api: "openrouter-images", provider: "TokenFlux · GPT Image", id: "gpt-image-2.6-sunburst" },
+          { api: "google-gemini-images", provider: "Relay · Gemini Images", id: "nano-banana-3" },
+          { api: "openai-images", provider: "Relay · GPT Image", id: "gpt-image-2" },
         ];
       },
       generateImages: async (model, context, options) => {

@@ -137,3 +137,28 @@ test("untap removes the provider after confirmation", async () => {
   await removeRelay(store, ctx);
   assert.equal(store.readModels().providers.fan, undefined);
 });
+
+test("tap image relay: strips provider api, writes model type/api, omits /model hint, guards mixed type", async () => {
+  const { store, dir } = setup(
+    `{ "fan-img": { "name": "Fan Images", "baseUrl": "${relay.url}/v1beta", "api": "google-gemini-images" } }`,
+    `{ "gpt-6.2-sol": { "type": "image", "input": ["text", "image"], "output": ["image"], "cost": { "imageOutput": 40 } } }`,
+  );
+  const { ctx, notes, confirms } = makeCtx({ select: ["fan-img"], input: [GOOD_KEY, "0.5"], keys: [ENTER] });
+  await addRelay(store, dir, ctx);
+  assert.deepEqual(notes.filter(([l]) => l === "error"), []);
+  assert.match(confirms[0], /gpt-6.2-sol: \$40 img \(model-presets.json\) → \$20 img/);
+  assert.doesNotMatch(notes.at(-1)![1], /Use \/model to switch/);
+  const p = store.readModels().providers["fan-img"];
+  assert.equal(p.api, undefined);
+  assert.equal(p.models!.length, 1);
+  assert.equal(p.models![0].type, "image");
+  assert.equal(p.models![0].api, "google-gemini-images");
+  assert.deepEqual(p.models![0].cost, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, imageOutput: 20 });
+
+  // Guard: trying to tap a chat relay over an existing image provider fails
+  writeFileSync(dir.providersPath, `{ "fan-img": { "baseUrl": "${relay.url}/v1", "api": "openai-completions" } }`);
+  const guard = makeCtx({ select: ["fan-img"], input: [], keys: [] });
+  await addRelay(store, dir, guard.ctx);
+  assert.equal(guard.notes[0][0], "error");
+  assert.match(guard.notes[0][1], /different type/);
+});

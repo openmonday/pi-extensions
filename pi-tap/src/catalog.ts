@@ -14,9 +14,12 @@ export interface CatalogModel {
   provider: string;
   id: string;
   name?: string;
+  type?: "chat" | "image";
   api: string;
   reasoning?: boolean;
   input?: string[];
+  output?: string[];
+  inputLimits?: Record<string, unknown>;
   contextWindow?: number;
   maxTokens?: number;
   cost?: CatalogCost;
@@ -71,12 +74,13 @@ export function prepareCatalog(all: CatalogModel[], exclude: Set<string>): Catal
   return all.filter((m) => !exclude.has(m.provider)).sort((a, b) => rank(a.provider) - rank(b.provider));
 }
 
-/** Best official match for `id`, or undefined. `catalog` must come from prepareCatalog. */
-export function findOfficial(catalog: CatalogModel[], id: string): CatalogModel | undefined {
-  const exact = catalog.find((m) => m.id === id && !AGGREGATORS.has(m.provider));
+/** Best official match for `id` and `type`, or undefined. `catalog` must come from prepareCatalog. */
+export function findOfficial(catalog: CatalogModel[], id: string, type: "chat" | "image" = "chat"): CatalogModel | undefined {
+  const typed = catalog.filter((m) => (m.type ?? "chat") === type);
+  const exact = typed.find((m) => m.id === id && !AGGREGATORS.has(m.provider));
   if (exact) return exact;
   const norm = normalizeId(id);
-  return catalog.find((m) => normalizeId(m.id) === norm);
+  return typed.find((m) => normalizeId(m.id) === norm);
 }
 
 const round = (n: number) => Math.round(n * 1e6) / 1e6;
@@ -100,8 +104,14 @@ export function scaleCost(cost: CatalogCost, k: number): CatalogCost {
   return out;
 }
 
-export function formatPrice(cost: { input: number; output: number } | undefined): string {
+export function formatPrice(cost: { input?: number; output?: number; imageOutput?: number } | undefined): string {
   if (!cost) return "—";
   const f = (n: number) => `$${Number(n.toFixed(4))}`;
-  return `${f(cost.input)} / ${f(cost.output)}`;
+  const input = cost.input ?? 0;
+  const output = cost.output ?? 0;
+  if (cost.imageOutput !== undefined) {
+    if (input === 0 && output === 0) return `${f(cost.imageOutput)} img`;
+    return `${f(input)} / ${f(output)} / ${f(cost.imageOutput)} img`;
+  }
+  return `${f(input)} / ${f(output)}`;
 }

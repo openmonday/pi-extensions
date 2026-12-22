@@ -36,7 +36,124 @@ export interface GenerateImagesOptions {
   signal?: AbortSignal;
 }
 
-const TOKENFLUX_IMAGE_PROVIDERS = ["TokenFlux · Nano Banana", "TokenFlux · GPT Image"] as const;
+export const SUPPORTED_IMAGE_APIS = ["google-gemini-images", "openai-images"] as const;
+const LEGACY_TOKENFLUX_PROVIDERS = new Set(["TokenFlux · Nano Banana", "TokenFlux · GPT Image"]);
+
+/**
+ * Strip JSONC comments (// and /* *\/) and trailing commas outside strings.
+ */
+export function stripJsonc(text: string): string {
+  let out = "";
+  let inString = false;
+  let escape = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    const next = text[i + 1];
+
+    if (inLineComment) {
+      if (c === "\n" || c === "\r") {
+        inLineComment = false;
+        out += c;
+      }
+      continue;
+    }
+
+    if (inBlockComment) {
+      if (c === "*" && next === "/") {
+        inBlockComment = false;
+        i++;
+      } else if (c === "\n" || c === "\r") {
+        out += c;
+      }
+      continue;
+    }
+
+    if (inString) {
+      out += c;
+      if (escape) {
+        escape = false;
+      } else if (c === "\\") {
+        escape = true;
+      } else if (c === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (c === '"') {
+      inString = true;
+      out += c;
+      continue;
+    }
+
+    if (c === "/" && next === "/") {
+      inLineComment = true;
+      i++;
+      continue;
+    }
+
+    if (c === "/" && next === "*") {
+      inBlockComment = true;
+      out += " ";
+      i++;
+      continue;
+    }
+
+    out += c;
+  }
+
+  if (inBlockComment) {
+    throw new SyntaxError("Unterminated block comment in JSONC");
+  }
+
+  // Remove trailing commas before } or ] outside strings
+  let cleaned = "";
+  inString = false;
+  escape = false;
+  for (let i = 0; i < out.length; i++) {
+    const c = out[i];
+    if (inString) {
+      cleaned += c;
+      if (escape) escape = false;
+      else if (c === "\\") escape = true;
+      else if (c === '"') inString = false;
+      continue;
+    }
+    if (c === '"') {
+      inString = true;
+      cleaned += c;
+      continue;
+    }
+    if (c === ",") {
+      let j = i + 1;
+      while (j < out.length && /\s/.test(out[j])) j++;
+      if (out[j] === "}" || out[j] === "]") {
+        continue;
+      }
+    }
+    cleaned += c;
+  }
+  return cleaned;
+}
+
+function isSupportedImageApi(api: unknown, providerName: string): api is string {
+  if (typeof api !== "string") return false;
+  if ((SUPPORTED_IMAGE_APIS as readonly string[]).includes(api)) return true;
+  return api === "openrouter-images" && LEGACY_TOKENFLUX_PROVIDERS.has(providerName);
+}
+
+function resolveProtocol(api: string, provider: string): "gemini" | "openai" {
+  if (api === "google-gemini-images") return "gemini";
+  if (api === "openai-images") return "openai";
+  if (api === "openrouter-images") {
+    if (provider === "TokenFlux · Nano Banana") return "gemini";
+    if (provider === "TokenFlux · GPT Image") return "openai";
+  }
+  throw new Error(`Unsupported image API "${api}" for ${provider}`);
+}
 
 function mapOpenAiSize(aspectRatio: string): string {
   if (aspectRatio === "1:1") return "1024x1024";
@@ -47,10 +164,7 @@ function mapOpenAiSize(aspectRatio: string): string {
   return "1024x1024";
 }
 
-/**
- * TokenFlux's image groups use native Gemini and OpenAI endpoints respectively.
- */
-export async function generateTokenFluxImages(
+export async function generateRelayImages(
   model: ImageModelLike,
   context: { input: ImageInputBlock[] },
   options: GenerateImagesOptions = {},
@@ -67,14 +181,16 @@ export async function generateTokenFluxImages(
 
   try {
     const { size = "1K", aspectRatio = "1:1", apiKey, signal } = options;
-    if (!apiKey) throw new Error("Missing TokenFlux API key");
+    if (!apiKey) throw new Error(`Missing API key for ${model.provider}`);
     if (!model.baseUrl) throw new Error(`Missing baseUrl for ${model.provider}/${model.id}`);
 
+    const protocol = resolveProtocol(model.api, model.provider);
+    const gemini = protocol === "gemini";
     const base = model.baseUrl.replace(/\/+$/, "");
-    const gemini = model.provider === "TokenFlux · Nano Banana";
     const url = gemini
-      ? `${base.replace(/\/v1$/, "")}/v1beta/models/${encodeURIComponent(model.id)}:generateContent`
+      ? `${base.replace(/\/(v1|v1beta)$/i, "")}/v1beta/models/${encodeURIComponent(model.id)}:generateContent`
       : `${base}/images/generations`;
+
     const headers = { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` };
     const parts = context.input.map((b) =>
       b.type === "text"
@@ -84,7 +200,7 @@ export async function generateTokenFluxImages(
 
     if (!gemini && parts.some((p) => "inlineData" in p)) {
       throw new Error(
-        `Model "${model.id}" (${model.provider}) only supports text-to-image input. Use a model that supports reference images (e.g. nano-banana-3).`,
+        `Model "${model.id}" (${model.provider}) only supports text-to-image input. Use a model that supports reference images.`,
       );
     }
 
@@ -149,31 +265,41 @@ export async function generateTokenFluxImages(
 }
 
 /**
- * Register TokenFlux image-only providers from models.json via Pi's typed extension API.
+ * Register image-only providers from models.json via Pi's typed extension API.
  */
-export function registerTokenFluxImageProviders(pi: any, agentDir: string): void {
+export function registerImageProviders(pi: any, agentDir: string): void {
   const modelsPath = join(agentDir, "models.json");
   if (!existsSync(modelsPath)) return;
 
   let providers: Record<string, any> | undefined;
   try {
-    providers = JSON.parse(readFileSync(modelsPath, "utf8"))?.providers;
+    providers = JSON.parse(stripJsonc(readFileSync(modelsPath, "utf8")))?.providers;
   } catch {
     return;
   }
-  if (!providers || typeof providers !== "object") return;
+  if (!providers || typeof providers !== "object" || Array.isArray(providers)) return;
 
-  for (const name of TOKENFLUX_IMAGE_PROVIDERS) {
-    const p = providers[name];
-    if (!p?.models?.length || !p.models.every((m: any) => m.type === "image")) continue;
+  for (const [name, p] of Object.entries(providers)) {
+    if (!p || typeof p !== "object" || !Array.isArray(p.models) || p.models.length === 0) continue;
+    if (!p.models.every((m: any) => m && typeof m === "object" && m.type === "image" && isSupportedImageApi(m.api ?? p.api, name))) {
+      continue;
+    }
+
+    const apis = new Set<string>(p.models.map((m: any) => (m.api ?? p.api) as string));
+    const images: Record<string, { generateImages: typeof generateRelayImages }> = {};
+    for (const api of apis) {
+      images[api] = { generateImages: generateRelayImages };
+    }
+
     pi.registerProvider(name, {
       baseUrl: p.baseUrl,
       apiKey: p.apiKey,
-      images: { "openrouter-images": { generateImages: generateTokenFluxImages } },
+      images,
       models: p.models.map((m: any) => ({
         baseUrl: p.baseUrl,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         ...m,
+        api: m.api ?? p.api,
       })),
     });
   }

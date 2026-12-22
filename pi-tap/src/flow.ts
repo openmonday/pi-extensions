@@ -3,13 +3,15 @@
 //   /untap  remove a relay provider from pi's models.json
 //   /price  re-price a provider in pi's models.json with a new multiplier
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { buildModel, looksLikeChatModel, safeCompat, mergeExisting, type ModelEntry } from "./build.ts";
+import { buildModel, looksLikeChatModel, looksLikeImageModel, mergeExisting, type ModelEntry, safeCompat } from "./build.ts";
 import { type CatalogCost, type CatalogModel, findOfficial, formatPrice, prepareCatalog, scaleCost } from "./catalog.ts";
-import { PRESETS, type ProviderDef, type SettingsDir } from "./config.ts";
+import { type ModelType, PRESETS, type ProviderDef, type SettingsDir } from "./config.ts";
 import { fetchRemoteModels } from "./discover.ts";
 import type { JSONPath } from "./jsonc.ts";
 import type { ModelsDoc, Store } from "./store.ts";
 import { pickMany, withLoader } from "./ui.ts";
+
+const COST_DIMS = ["input", "output", "cacheRead", "cacheWrite", "imageOutput"] as const;
 
 /** Write models.json, let pi reload it, and roll back if pi rejects the result. */
 export async function commit(store: Store, ctx: ExtensionContext, edits: Array<[JSONPath, unknown]>) {
@@ -45,11 +47,20 @@ function listedProviders(doc: ModelsDoc): string[] {
 /** Presets on top of pi's config for the same model, so a preset only needs the fields that differ. */
 export function withPresets(presets: CatalogModel[], builtin: CatalogModel[]): CatalogModel[] {
   const merged = presets.map((p) => {
-    const base = findOfficial(builtin, p.id);
-    if (!base) return p;
+    const type: ModelType = p.type ?? "chat";
+    const base = findOfficial(builtin, p.id, type);
+    if (!base) return { ...p, type };
     const api = p.api ?? base.api;
     const compat = p.compat ?? safeCompat(base, api);
-    return { ...base, ...p, api, cost: p.cost ?? base.cost, compat, thinkingLevelMap: p.thinkingLevelMap ?? (api === base.api ? base.thinkingLevelMap : undefined) };
+    return {
+      ...base,
+      ...p,
+      type,
+      api,
+      cost: p.cost ?? base.cost,
+      compat,
+      thinkingLevelMap: p.thinkingLevelMap ?? (api === base.api ? base.thinkingLevelMap : undefined),
+    };
   });
   return [...merged, ...builtin];
 }
@@ -57,18 +68,64 @@ export function withPresets(presets: CatalogModel[], builtin: CatalogModel[]): C
 /** Official configs: model-presets.json first, then pi's catalog (minus the user's own providers). */
 function officialCatalog(dir: SettingsDir, ctx: ExtensionContext, store: Store): CatalogModel[] {
   const own = new Set(listedProviders(store.readModels()));
-  return withPresets(dir.presets(), prepareCatalog(ctx.modelRegistry.getAll() as unknown as CatalogModel[], own));
+  const reg = ctx.modelRegistry as unknown as {
+    getAll: () => CatalogModel[];
+    getModelsOfType?: (type: string) => CatalogModel[];
+  };
+  const chat = (reg.getAll() ?? []).map((m) => ({ ...m, type: (m.type ?? "chat") as ModelType }));
+  const image = (reg.getModelsOfType?.("image") ?? []).map((m) => ({ ...m, type: "image" as const }));
+  return withPresets(dir.presets(), prepareCatalog([...chat, ...image], own));
 }
 
-/** Current multiplier of priced models, when they all agree (rounded to 4 digits). */
-export function currentMultiplier(models: ModelEntry[], official: (id: string) => CatalogCost | undefined): number | undefined {
-  const ks = new Set<number>();
+const modelTypeOf = (m: ModelEntry): ModelType => (m.type === "image" ? "image" : "chat");
+
+/** Current multiplier of priced models, when all positive official dimensions agree. */
+export function currentMultiplier(
+  models: ModelEntry[],
+  official: (id: string, type: ModelType) => CatalogCost | undefined,
+): number | undefined {
+  const priced: Array<{ cur: CatalogCost; off: CatalogCost }> = [];
+  let anchor: { curVal: number; offVal: number } | undefined;
+
   for (const m of models) {
     const cur = m.cost as CatalogCost | undefined;
-    const off = official(m.id);
-    if (cur && off?.input) ks.add(Math.round((cur.input / off.input) * 1e4) / 1e4);
+    const off = official(m.id, modelTypeOf(m));
+    if (!cur || !off) continue;
+    priced.push({ cur, off });
+    for (const dim of COST_DIMS) {
+      const offVal = off[dim];
+      const curVal = cur[dim];
+      if (typeof offVal === "number" && offVal > 0 && typeof curVal === "number" && Number.isFinite(curVal)) {
+        if (!anchor || offVal > anchor.offVal) {
+          anchor = { curVal, offVal };
+        }
+      }
+    }
   }
-  return ks.size === 1 ? [...ks][0] : undefined;
+
+  if (!anchor) return undefined;
+  const candidate = Math.round((anchor.curVal / anchor.offVal) * 1e4) / 1e4;
+  if (!Number.isFinite(candidate) || candidate < 0) return undefined;
+
+  for (const { cur, off } of priced) {
+    const expected = scaleCost(off, candidate);
+    let compared = 0;
+    for (const dim of COST_DIMS) {
+      const offVal = off[dim];
+      if (typeof offVal !== "number" || offVal <= 0) continue;
+      const curVal = cur[dim];
+      if (curVal === undefined) continue;
+      const expVal = expected[dim];
+      if (typeof curVal !== "number" || typeof expVal !== "number") return undefined;
+      // Allow tolerance for 4-decimal multiplier half-step rounding plus 6-decimal scaleCost rounding
+      const tol = offVal * 5e-5 + 1e-6;
+      if (Math.abs(curVal - expVal) > tol) return undefined;
+      compared++;
+    }
+    if (compared === 0) return undefined;
+  }
+
+  return candidate;
 }
 
 /** Ask for a multiplier until valid. Empty keeps `current`, else means no price. Undefined = cancelled. */
@@ -112,6 +169,14 @@ export async function addRelay(store: Store, dir: SettingsDir, ctx: ExtensionCon
   const def: ProviderDef = defs[labels.indexOf(picked)];
   const existing = doc.providers[def.id];
 
+  // Guard against overwriting a mixed or opposite-type provider
+  if (existing?.models?.some((m) => (m.type ?? "chat") !== def.type)) {
+    return ctx.ui.notify(
+      `Provider "${def.id}" in models.json already contains models of a different type than "${def.type}". Refusing to overwrite a mixed/opposite-type provider.`,
+      "error",
+    );
+  }
+
   // 2. API key
   const oldKey = existing?.apiKey;
   const key = (await ctx.ui.input(`API key for ${def.id}`, oldKey ? "empty keeps the current key" : "sk-..."))?.trim() || oldKey;
@@ -131,9 +196,17 @@ export async function addRelay(store: Store, dir: SettingsDir, ctx: ExtensionCon
   if (!catalog) return;
   const current = new Set((existing?.models ?? []).map((m) => m.id));
   const remoteIds = new Set(remote.models.map((m) => m.id));
-  const preselect = (mid: string) => (current.size ? current.has(mid) : remote.models.length <= 12 && looksLikeChatModel(mid));
+  const preselect = (mid: string) => {
+    if (current.size) return current.has(mid);
+    if (remote.models.length > 12) return false;
+    if (def.type === "image") {
+      const o = findOfficial(catalog, mid, "image");
+      return o?.type === "image" || looksLikeImageModel(mid);
+    }
+    return looksLikeChatModel(mid);
+  };
   const tagFor = (mid: string) => {
-    const o = findOfficial(catalog, mid);
+    const o = findOfficial(catalog, mid, def.type);
     if (!o) return undefined;
     return o.provider === PRESETS ? { text: "preset", color: "success" as const } : { text: "pi", color: "accent" as const };
   };
@@ -145,8 +218,13 @@ export async function addRelay(store: Store, dir: SettingsDir, ctx: ExtensionCon
   if (!selected?.length) return;
 
   // 5. Official config and price for each model, then the multiplier
-  const officials = new Map(selected.map((mid) => [mid, findOfficial(catalog, mid)]));
-  const officialCost = (mid: string) => officials.get(mid)?.cost;
+  const officials = new Map(selected.map((mid) => [mid, findOfficial(catalog, mid, def.type)]));
+  const officialCost = (mid: string, type: ModelType = def.type) =>
+    type === def.type ? officials.get(mid)?.cost : findOfficial(catalog, mid, type)?.cost;
+  const hasImageCost = selected.some((mid) => officials.get(mid)?.cost?.imageOutput !== undefined);
+  const confirmTitle = hasImageCost
+    ? "Confirm prices (USD per 1M tokens, input / output / image output)"
+    : "Confirm prices (USD per 1M tokens, input / output)";
   let k: number | "none" | undefined;
   for (;;) {
     k = await askMultiplier(ctx, currentMultiplier(existing?.models ?? [], officialCost));
@@ -157,20 +235,26 @@ export async function addRelay(store: Store, dir: SettingsDir, ctx: ExtensionCon
       if (!o?.cost) return `${mid}: no official price, left unpriced (add it to model-presets.json)`;
       return `${mid}: ${formatPrice(o.cost)} (${o.provider}) → ${formatPrice(scaleCost(o.cost, k as number))}`;
     });
-    if (await ctx.ui.confirm("Confirm prices (USD per 1M tokens, input / output)", lines.join("\n"))) break;
+    if (await ctx.ui.confirm(confirmTitle, lines.join("\n"))) break;
   }
 
   // 6. Write pi's models.json
   const remoteMeta = new Map(remote.models.map((m) => [m.id, m]));
   const oldEntries = new Map((existing?.models ?? []).map((m) => [m.id, m]));
   const models = selected.map((mid) => {
-    const base = officialCost(mid);
+    const base = officialCost(mid, def.type);
     const cost = typeof k === "number" && base ? scaleCost(base, k) : undefined;
-    const entry = buildModel({ id: mid, api: def.api, official: officials.get(mid), remote: remoteMeta.get(mid), cost });
+    const entry = buildModel({ id: mid, api: def.api, type: def.type, official: officials.get(mid), remote: remoteMeta.get(mid), cost });
     const old = oldEntries.get(mid);
     return old ? mergeExisting(old, entry) : entry;
   });
-  const provider = { ...existing, ...(def.name ? { name: def.name } : {}), baseUrl: def.baseUrl, api: def.api, apiKey: key, models };
+  let provider: Record<string, unknown>;
+  if (def.type === "image") {
+    const { api: _staleApi, ...restExisting } = existing ?? {};
+    provider = { ...restExisting, ...(def.name ? { name: def.name } : {}), baseUrl: def.baseUrl, apiKey: key, models };
+  } else {
+    provider = { ...existing, ...(def.name ? { name: def.name } : {}), baseUrl: def.baseUrl, api: def.api, apiKey: key, models };
+  }
   try {
     await commit(store, ctx, [[["providers", def.id], provider]]);
   } catch (e) {
@@ -178,7 +262,8 @@ export async function addRelay(store: Store, dir: SettingsDir, ctx: ExtensionCon
   }
   const added = selected.filter((m) => !current.has(m)).length;
   const removed = [...current].filter((m) => !selected.includes(m)).length;
-  ctx.ui.notify(`${def.id}: ${selected.length} models configured (${added} new, ${removed} removed). Use /model to switch.`, "info");
+  const suffix = def.type === "image" ? "" : " Use /model to switch.";
+  ctx.ui.notify(`${def.id}: ${selected.length} models configured (${added} new, ${removed} removed).${suffix}`, "info");
 }
 
 export async function removeRelay(store: Store, ctx: ExtensionContext) {
@@ -204,7 +289,7 @@ export async function repriceRelay(store: Store, dir: SettingsDir, ctx: Extensio
   if (!ids.length) return ctx.ui.notify("No relay providers in models.json.", "info");
   const catalog = load(ctx, dir, () => officialCatalog(dir, ctx, store));
   if (!catalog) return;
-  const officialCost = (mid: string) => findOfficial(catalog, mid)?.cost;
+  const officialCost = (mid: string, type: ModelType) => findOfficial(catalog, mid, type)?.cost;
   const labels = ids.map((id) => {
     const k = currentMultiplier(doc.providers[id].models!, officialCost);
     return `${id}  (${doc.providers[id].models!.length} models${k !== undefined ? `, ×${k}` : ""})`;
@@ -214,21 +299,30 @@ export async function repriceRelay(store: Store, dir: SettingsDir, ctx: Extensio
   const id = ids[labels.indexOf(picked)];
   const models = doc.providers[id].models!;
 
+  const hasImageCost = models.some((m) => {
+    const off = officialCost(m.id, modelTypeOf(m));
+    const cur = m.cost as CatalogCost | undefined;
+    return off?.imageOutput !== undefined || cur?.imageOutput !== undefined;
+  });
+  const confirmTitle = hasImageCost
+    ? `New prices for ${id} (USD per 1M tokens, input / output / image output)`
+    : `New prices for ${id} (USD per 1M tokens, input / output)`;
+
   let k: number | "none" | undefined;
   for (;;) {
     k = await askMultiplier(ctx, currentMultiplier(models, officialCost));
     if (k === undefined) return;
     const lines = models.map((m) => {
-      const off = officialCost(m.id);
+      const off = officialCost(m.id, modelTypeOf(m));
       const cur = m.cost as CatalogCost | undefined;
       if (!off) return `${m.id}: no official price, unchanged (${formatPrice(cur)})`;
       return `${m.id}: ${formatPrice(cur)} → ${k === "none" ? "no price" : formatPrice(scaleCost(off, k as number))}`;
     });
-    if (await ctx.ui.confirm(`New prices for ${id} (USD per 1M tokens, input / output)`, lines.join("\n"))) break;
+    if (await ctx.ui.confirm(confirmTitle, lines.join("\n"))) break;
   }
 
   const next = models.map((m) => {
-    const off = officialCost(m.id);
+    const off = officialCost(m.id, modelTypeOf(m));
     if (!off) return m;
     const { cost: _old, ...rest } = m;
     return k === "none" ? rest : { ...rest, cost: scaleCost(off, k as number) };

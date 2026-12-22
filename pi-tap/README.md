@@ -10,10 +10,11 @@ Both live in `~/.pi/agent/extensions/pi-tap/`. They are JSON with comments, crea
 
   ```jsonc
   "fan-claude": { "name": "apikey.fan Claude", "baseUrl": "https://api.apikey.fan", "api": "anthropic-messages" },
-  "fan-gpt": { "baseUrl": "https://api.apikey.fan/v1", "api": "openai-responses" }
+  "fan-gpt": { "baseUrl": "https://api.apikey.fan/v1", "api": "openai-responses" },
+  "fan-images": { "name": "apikey.fan Images", "baseUrl": "https://api.apikey.fan/v1beta", "api": "google-gemini-images" }
   ```
 
-  A relay that speaks several protocols gets one entry per protocol.
+  A relay that speaks several protocols gets one entry per protocol. Image protocols (`google-gemini-images`, `openai-images`, `openrouter-images`, `openrouter-chat-images`) automatically infer `"type": "image"`; custom image protocols can set `"type": "image"` explicitly.
 
 - **`model-presets.json`**: model parameters and official prices (USD per 1M tokens), keyed by model id. Write each entry like a model in pi's `models.json`, without `baseUrl`:
 
@@ -24,6 +25,12 @@ Both live in `~/.pi/agent/extensions/pi-tap/`. They are JSON with comments, crea
     "contextWindow": 1000000,
     "maxTokens": 128000,
     "cost": { "input": 5, "output": 25, "cacheRead": 0.5, "cacheWrite": 6.25 }
+  },
+  "nano-banana-3": {
+    "type": "image",
+    "input": ["text", "image"],
+    "output": ["image"],
+    "cost": { "input": 2, "output": 12, "imageOutput": 120 }
   }
   ```
 
