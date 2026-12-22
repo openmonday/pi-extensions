@@ -26,6 +26,20 @@ const SHELL_TOOLS = new Set(["bash", "sh", "zsh", "powershell", "pwsh", "cmd"]);
 const BASH_SKIP_RE =
   /^(?:#|set(?:\s|$)|cd(?:\s|$)|export(?:\s|$)|(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=|(?:\{|\}|\bdo\b|\bdone\b|\bthen\b|\bfi\b|\besac\b)$)/;
 
+function extractLastAssistantText(messages: readonly unknown[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i] as { role?: unknown; content?: unknown } | undefined;
+    if (msg?.role !== "assistant" || !Array.isArray(msg.content)) continue;
+    const text = msg.content
+      .filter((b): b is { type: "text"; text: string } => Boolean(b) && typeof b === "object" && (b as { type?: unknown }).type === "text")
+      .map((b) => String(b.text ?? ""))
+      .join("")
+      .trim();
+    if (text) return text;
+  }
+  return "";
+}
+
 function clipOneLine(value: string, max = 56): string {
   const clean = value.replace(/\s+/g, " ").trim();
   if (!clean) return "";
@@ -146,6 +160,10 @@ export class Subagent {
     return this.session?.model ?? this.init.model;
   }
 
+  get thinkingLevel(): ThinkingLevel | undefined {
+    return (this.session?.thinkingLevel as ThinkingLevel | undefined) ?? this.init.thinking;
+  }
+
   /** Subscribe to progress changes; returns an unsubscribe function. */
   onChange(fn: () => void): () => void {
     this.listeners.add(fn);
@@ -215,7 +233,7 @@ export class Subagent {
       this.hasPrompted = true;
       await session.prompt(effectivePrompt);
       const last = [...session.messages].reverse().find((m) => m.role === "assistant");
-      this.result = session.getLastAssistantText()?.trim() ?? "";
+      this.result = session.getLastAssistantText()?.trim() || extractLastAssistantText(session.messages);
       if (this.abortRequested || (last?.role === "assistant" && last.stopReason === "aborted")) {
         this.status = "aborted";
       } else if (last?.role === "assistant" && last.stopReason === "error") {

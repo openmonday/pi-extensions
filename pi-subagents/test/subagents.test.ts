@@ -12,7 +12,7 @@ import { renderSubagentNotification } from "#src/ui";
 vi.mock("#src/child-session", { spy: true });
 
 /** A fake child session whose prompt() resolves when `finish` is called. */
-function fakeSession(answer = "done") {
+function fakeSession(answer = "done", thinkingLevel = "high") {
   const listeners = new Set<(e: AgentSessionEvent) => void>();
   let finish!: () => void;
   let resolvePrompt: () => void = () => {};
@@ -20,6 +20,7 @@ function fakeSession(answer = "done") {
   const session = {
     messages,
     model: { id: "m1" },
+    thinkingLevel,
     subscribe: (fn: (e: AgentSessionEvent) => void) => {
       listeners.add(fn);
       return () => listeners.delete(fn);
@@ -75,6 +76,11 @@ describe("subagent tool", () => {
     expect(text).toContain("completed");
     expect(text).toContain("the answer");
     expect(text).toContain("1 tool uses");
+    expect(result.details).toMatchObject({
+      model: "m1",
+      thinking: "high",
+      result: "the answer",
+    });
     expect(updates.length).toBeGreaterThan(0);
   });
 
@@ -410,8 +416,11 @@ describe("notification renderer", () => {
         agentId: "abc12345",
         description: "audit api",
         status: "completed" as const,
+        model: "gemini-4-hydrogen",
+        thinking: "high",
         toolUses: 3,
         durationMs: 12_000,
+        result: "Line one\nLine two",
         resultPreview: "Line one\nLine two",
       },
     };
@@ -420,8 +429,8 @@ describe("notification renderer", () => {
       { expanded: false, outputPad: 1, keyText: () => "ctrl+o", keyHint: () => "ctrl+o" },
       idTheme,
     )!.render(100);
-    expect(collapsed[0]).toBe(" ✓ Subagent audit api · abc12345");
-    expect(collapsed[1]).toBe("   ⎿ Done · 3 tool uses · 12s · ctrl+o to expand");
+    expect(collapsed[0]).toBe(" ✓ Subagent audit api · gemini-4-hydrogen · high · abc12345");
+    expect(collapsed[1]).toBe(" ⎿ Done · 3 tool uses · 12s · ctrl+o to expand");
 
     const expanded = renderSubagentNotification(
       msg,

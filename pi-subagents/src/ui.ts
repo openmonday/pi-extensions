@@ -7,7 +7,14 @@
 
 import type { AgentToolResult, MessageRenderer, Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, type TUI, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { type AgentDetails, type AgentToolTrace, formatActivity, formatDuration, summaryLine } from "#src/format";
+import {
+  type AgentDetails,
+  type AgentToolTrace,
+  formatActivity,
+  formatDuration,
+  formatModelMeta,
+  summaryLine,
+} from "#src/format";
 import type { Subagent } from "#src/subagent";
 
 const SPINNER_INTERVAL_MS = 80;
@@ -45,9 +52,10 @@ function statusIcon(status: string, theme: Theme): string {
   }
 }
 
-function formatStats(toolUses: number, durationMs: number, model?: string): string {
+function formatStats(toolUses: number, durationMs: number, model?: string, thinking?: string): string {
   const parts = [`${toolUses} tool use${toolUses === 1 ? "" : "s"}`, formatDuration(durationMs)];
-  if (model) parts.push(model);
+  const meta = formatModelMeta(model, thinking);
+  if (meta) parts.push(meta);
   return parts.join(" · ");
 }
 
@@ -126,7 +134,10 @@ export class SubagentWidget implements Component {
         ? `${theme.fg("dim", " · ")}${theme.fg(agent.status === "error" ? "error" : "muted", activity)}`
         : "";
       const elapsed = (agent.completedAt ?? now) - agent.startedAt;
-      const stats = theme.fg("dim", ` · ${formatStats(agent.toolUses, elapsed, agent.model?.id)} · ${agent.id}`);
+      const stats = theme.fg(
+        "dim",
+        ` · ${formatStats(agent.toolUses, elapsed, agent.model?.id, agent.thinkingLevel)} · ${agent.id}`,
+      );
 
       const left = ` ${icon} ${desc}${activityStyled}${stats}`;
       if (index === 0 && showEscHint) {
@@ -171,15 +182,18 @@ export const renderSubagentNotification: MessageRenderer<NotificationDetails> = 
       const icon = statusIcon(status, theme);
       const title = theme.bold(theme.fg("toolTitle", "Subagent"));
       const desc = d?.description ? ` ${theme.fg("muted", d.description)}` : "";
+      const meta = formatModelMeta(d?.model, d?.thinking);
+      const metaPart = meta ? theme.fg("dim", ` · ${meta}`) : "";
       const id = d?.id ?? d?.agentId;
       const idPart = id ? theme.fg("dim", ` · ${id}`) : "";
-      const head = truncateToWidth(`${pad}${icon} ${title}${desc}${idPart}`, usable, "…");
+      const head = truncateToWidth(`${pad}${icon} ${title}${desc}${metaPart}${idPart}`, usable, "…");
 
       const summaryColor = status === "error" ? "error" : status === "stopped" ? "dim" : "muted";
       const summary = d?.status ? summaryLine(d) : "Done";
-      const hasPreview = Boolean(d?.resultPreview?.trim());
+      const preview = d?.result || d?.resultPreview || "";
+      const hasPreview = Boolean(preview.trim());
       const hint = !options.expanded && hasPreview ? theme.fg("dim", ` · ${expandHint}`) : "";
-      const subPrefix = `${pad}  ${theme.fg("dim", "⎿")} `;
+      const subPrefix = `${pad}${theme.fg("dim", "⎿")} `;
       const fullSub = `${subPrefix}${theme.fg(summaryColor, summary)}${hint}`;
       const subLine =
         visibleWidth(fullSub) <= usable
@@ -189,9 +203,9 @@ export const renderSubagentNotification: MessageRenderer<NotificationDetails> = 
       const rows = [head, subLine];
       if (!options.expanded || !hasPreview) return rows;
 
-      const bodyPad = `${pad}    `;
+      const bodyPad = `${pad}  `;
       const bodyWidth = Math.max(10, usable - visibleWidth(bodyPad));
-      const rawLines = d!.resultPreview!.replace(/\r\n?/g, "\n").trimEnd().split("\n");
+      const rawLines = preview.replace(/\r\n?/g, "\n").trimEnd().split("\n");
       const capped = rawLines.slice(0, MAX_EXPANDED_LINES);
       for (const raw of capped) {
         const styled = theme.fg("toolOutput", raw);
@@ -212,7 +226,7 @@ function renderTraceRows(traces: AgentToolTrace[], totalToolUses: number, usable
   const visible = traces.slice(-MAX_VISIBLE_TRACES);
   const rows: string[] = [];
   if (hidden > 0) {
-    rows.push(truncateToWidth(`  ${theme.fg("dim", `├ … ${hidden} earlier tool call${hidden === 1 ? "" : "s"}`)}`, usable, "…"));
+    rows.push(truncateToWidth(` ${theme.fg("dim", `├ … ${hidden} earlier tool call${hidden === 1 ? "" : "s"}`)}`, usable, "…"));
   }
   for (let i = 0; i < visible.length; i++) {
     const entry = visible[i]!;
@@ -227,7 +241,7 @@ function renderTraceRows(traces: AgentToolTrace[], totalToolUses: number, usable
       typeof entry.durationMs === "number" && entry.durationMs >= 1000
         ? theme.fg("dim", ` · ${formatDuration(entry.durationMs)}`)
         : "";
-    rows.push(truncateToWidth(`  ${theme.fg("dim", "├")} ${icon} ${theme.fg("muted", label)}${dur}`, usable, "…"));
+    rows.push(truncateToWidth(` ${theme.fg("dim", "├")} ${icon} ${theme.fg("muted", label)}${dur}`, usable, "…"));
   }
   return rows;
 }
@@ -250,7 +264,7 @@ export function renderStandaloneResult(
     render(width: number): string[] {
       const usable = viewportWidth(Math.max(1, width));
       if (!d?.status) {
-        return [truncateToWidth(`  ${theme.fg("dim", "⎿")} ${body}`, usable, "…")];
+        return [truncateToWidth(` ${theme.fg("dim", "⎿")} ${body}`, usable, "…")];
       }
 
       const color = d.status === "error" ? "error" : d.status === "stopped" ? "dim" : "muted";
@@ -258,17 +272,22 @@ export function renderStandaloneResult(
 
       if (d.status === "running" && Array.isArray(d.recentTools) && d.recentTools.length > 0) {
         rows.push(...renderTraceRows(d.recentTools, d.toolUses ?? d.recentTools.length, usable, theme));
-        const stats = formatStats(d.toolUses ?? 0, d.durationMs ?? 0, d.model);
-        rows.push(truncateToWidth(`  ${theme.fg("dim", "└")} ${theme.fg("dim", stats)}`, usable, "…"));
+        const stats = formatStats(d.toolUses ?? 0, d.durationMs ?? 0, d.model, d.thinking);
+        rows.push(truncateToWidth(` ${theme.fg("dim", "└")} ${theme.fg("dim", stats)}`, usable, "…"));
         return rows;
       }
 
-      rows.push(truncateToWidth(`  ${theme.fg("dim", "⎿")} ${theme.fg(color, summaryLine(d as AgentDetails))}`, usable, "…"));
-      if (!expanded || d.status === "running" || !body.trim()) return rows;
+      const meta = formatModelMeta(d.model, d.thinking);
+      const metaSuffix = meta ? theme.fg("dim", ` · ${meta}`) : "";
+      rows.push(
+        truncateToWidth(` ${theme.fg("dim", "⎿")} ${theme.fg(color, summaryLine(d as AgentDetails))}${metaSuffix}`, usable, "…"),
+      );
+      const displayBody = typeof d.result === "string" && d.result.trim() ? d.result : body;
+      if (!expanded || d.status === "running" || !displayBody.trim()) return rows;
 
-      const bodyPad = "    ";
+      const bodyPad = "   ";
       const bodyWidth = Math.max(10, usable - bodyPad.length);
-      const rawLines = body.replace(/\r\n?/g, "\n").trimEnd().split("\n");
+      const rawLines = displayBody.replace(/\r\n?/g, "\n").trimEnd().split("\n");
       const capped = rawLines.slice(0, MAX_EXPANDED_LINES);
       for (const line of capped) {
         for (const wrapped of wrapTextWithAnsi(theme.fg("toolOutput", line), bodyWidth)) {

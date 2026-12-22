@@ -105,6 +105,7 @@ export function createSubagentTool(manager: SubagentManager, factory: ChildSessi
       const badges = [
         args.run_in_background ? "background" : "",
         args.model ? args.model : "",
+        args.thinking ? args.thinking : "",
         args.inherit_context ? "forked" : "",
       ].filter(Boolean);
       const detail = badges.length > 0 ? theme.fg("dim", ` (${badges.join(" · ")})`) : "";

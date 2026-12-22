@@ -26,10 +26,14 @@ export function formatActivity(name?: string, target?: string): string | undefin
   return target?.trim() ? `${label} ${target.trim()}` : label;
 }
 
+export function formatModelMeta(model?: string, thinking?: string): string {
+  return [model, thinking].filter(Boolean).join(" · ");
+}
+
 export function statsLine(agent: Subagent): string {
   const end = agent.completedAt ?? Date.now();
-  const model = agent.model ? ` · ${agent.model.id}` : "";
-  return `${agent.toolUses} tool uses · ${formatDuration(end - agent.startedAt)}${model}`;
+  const meta = formatModelMeta(agent.model?.id, agent.thinkingLevel);
+  return `${agent.toolUses} tool uses · ${formatDuration(end - agent.startedAt)}${meta ? ` · ${meta}` : ""}`;
 }
 
 export interface FormatReportOptions {
@@ -99,13 +103,18 @@ export interface AgentDetails {
   toolUses: number;
   durationMs: number;
   model?: string;
+  thinking?: string;
   activity?: string;
   activityTarget?: string;
   activityDurationMs?: number;
   recentTools?: AgentToolTrace[];
   backgroundReason?: BackgroundReason;
+  /** Pure final assistant reply from the subagent (without the parent-facing report wrapper). */
+  result?: string;
   error?: string;
 }
+
+const MAX_DETAILS_RESULT_CHARS = 16_000;
 
 export function agentDetails(agent: Subagent, launchedInBackground = false): AgentDetails {
   const now = Date.now();
@@ -120,6 +129,7 @@ export function agentDetails(agent: Subagent, launchedInBackground = false): Age
           durationMs: entry.status === "running" ? now - entry.startedAt : entry.durationMs,
         }))
       : undefined;
+  const cleanResult = !agent.isRunning && agent.result ? agent.result.slice(0, MAX_DETAILS_RESULT_CHARS) : undefined;
   return {
     line: progressLine(agent),
     agentId: agent.id,
@@ -128,11 +138,13 @@ export function agentDetails(agent: Subagent, launchedInBackground = false): Age
     toolUses: agent.toolUses,
     durationMs: (agent.completedAt ?? now) - agent.startedAt,
     ...(agent.model?.id ? { model: agent.model.id } : {}),
+    ...(agent.thinkingLevel ? { thinking: agent.thinkingLevel } : {}),
     activity: agent.activity,
     ...(agent.activityTarget ? { activityTarget: agent.activityTarget } : {}),
     ...(agent.activityStartedAt !== undefined ? { activityDurationMs: now - agent.activityStartedAt } : {}),
     ...(recentTools ? { recentTools } : {}),
     ...(status === "background" && agent.backgroundReason ? { backgroundReason: agent.backgroundReason } : {}),
+    ...(cleanResult ? { result: cleanResult } : {}),
     error: agent.error,
   };
 }
