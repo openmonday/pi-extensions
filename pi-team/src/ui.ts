@@ -1,28 +1,28 @@
 /**
- * ui.ts — self-contained borderless TUI components for pi-subagents.
+ * ui.ts — self-contained borderless TUI components for pi-team.
  *
  * Covers:
- *   - Self-shell `renderCall` / `renderResult` for `subagent`, `get_subagent_result`,
- *     `steer_subagent`, `discuss`, `get_room`, and `steer_room`
- *   - Completion notification message renderers (`subagent-notification`, `room-notification`)
- *   - Live editor widget showing background subagents and discussion rooms
+ *   - Self-shell `renderCall` / `renderResult` for `agent`, `get_agent`,
+ *     `steer_agent`, `team`, `get_team`, and `steer_team`
+ *   - Completion notification message renderers (`agent-notification`, `team-notification`)
+ *   - Live editor widget showing background agents and teams
  */
 
 import type { AgentToolResult, MessageRenderer, Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, type TUI, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import type { Agent } from "#src/agent";
 import {
   type AgentDetails,
   type AgentToolTrace,
   formatActivity,
   formatDuration,
   formatModelMeta,
-  type RoomDetails,
-  type RoomTurnSummary,
-  roomSummaryLine,
   summaryLine,
+  type TeamDetails,
+  type TeamTurnSummary,
+  teamSummaryLine,
 } from "#src/format";
-import type { SubagentRoom } from "#src/room";
-import type { Subagent } from "#src/subagent";
+import type { AgentTeam } from "#src/team";
 
 const SPINNER_INTERVAL_MS = 80;
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
@@ -174,7 +174,7 @@ export function renderSelfShellCall(
   };
 }
 
-// ── Single subagent result renderer ──────────────────────────────────────────
+// ── Single agent result renderer ─────────────────────────────────────────────
 
 function renderTraceRows(
   traces: AgentToolTrace[],
@@ -207,7 +207,7 @@ function renderTraceRows(
   return rows;
 }
 
-export function renderSubagentResult(
+export function renderAgentResult(
   result: AgentToolResult<unknown>,
   options: { expanded: boolean; isPartial: boolean },
   rawTheme: Theme,
@@ -315,9 +315,9 @@ export function renderSubagentResult(
   };
 }
 
-// ── Discussion room result renderer ──────────────────────────────────────────
+// ── Multi-agent team result renderer ─────────────────────────────────────────
 
-function renderTurnRow(turn: RoomTurnSummary, pad: string, usable: number, theme: Theme): string {
+function renderTurnRow(turn: TeamTurnSummary, pad: string, usable: number, theme: Theme): string {
   const vColor = verdictColor(turn.verdict);
   const badge = theme.fg(vColor, turn.verdict);
   const route = `${theme.fg("text", turn.from)}${theme.fg("dim", " → ")}${theme.fg("muted", turn.to)}`;
@@ -331,7 +331,7 @@ function renderTurnRow(turn: RoomTurnSummary, pad: string, usable: number, theme
   return truncateToWidth(`${prefix}${summary}${stats}`, usable, "…");
 }
 
-export function renderRoomResult(
+export function renderTeamResult(
   result: AgentToolResult<unknown>,
   options: { expanded: boolean; isPartial: boolean },
   rawTheme: Theme,
@@ -341,10 +341,10 @@ export function renderRoomResult(
   const pad = " ".repeat(Math.max(0, context?.outputPad ?? 1));
   const body = result.content[0]?.type === "text" ? result.content[0].text : "";
   const rawDetails = result.details as
-    | (Omit<Partial<RoomDetails>, "kind"> & { kind?: string; found?: boolean })
+    | (Omit<Partial<TeamDetails>, "kind"> & { kind?: string; found?: boolean })
     | undefined;
 
-  if (rawDetails?.kind === "room_message") {
+  if (rawDetails?.kind === "team_message") {
     const state = spinnerStateOf(context);
     stopSpinner(state);
     state.visualStatus = rawDetails.found === false ? "error" : "completed";
@@ -392,7 +392,7 @@ export function renderRoomResult(
     invalidate() {},
     render(width: number): string[] {
       const usable = viewportWidth(Math.max(1, width));
-      if (d?.kind !== "room" || !d.status) {
+      if (d?.kind !== "team" || !d.status) {
         return [truncateToWidth(`${pad}${theme.fg("dim", "└")} ${theme.fg("muted", oneLine(body || "Done", usable))}`, usable, "…")];
       }
 
@@ -419,7 +419,7 @@ export function renderRoomResult(
             ),
           );
         }
-        const stats = `${d.toolUses ?? 0} tool use${d.toolUses === 1 ? "" : "s"} · ${formatDuration(d.durationMs ?? 0)} · /room to watch live`;
+        const stats = `${d.toolUses ?? 0} tool use${d.toolUses === 1 ? "" : "s"} · ${formatDuration(d.durationMs ?? 0)} · /teams to watch live`;
         rows.push(truncateToWidth(`${pad}${theme.fg("dim", "└")} ${theme.fg("dim", stats)}`, usable, "…"));
         return rows;
       }
@@ -434,8 +434,8 @@ export function renderRoomResult(
               : "muted";
 
       if (!options.expanded) {
-        const hint = theme.fg("dim", ` · ${expandHint(context)} · /room`);
-        const base = `${pad}${theme.fg("dim", "└")} ${theme.fg(summaryColor, roomSummaryLine(d as RoomDetails))}`;
+        const hint = theme.fg("dim", ` · ${expandHint(context)} · /teams`);
+        const base = `${pad}${theme.fg("dim", "└")} ${theme.fg(summaryColor, teamSummaryLine(d as TeamDetails))}`;
         return [visibleWidth(`${base}${hint}`) <= usable ? `${base}${hint}` : truncateToWidth(base, usable, "…")];
       }
 
@@ -452,14 +452,14 @@ export function renderRoomResult(
             }
           }
           if (turn.content.split("\n").length > 6) {
-            rows.push(truncateToWidth(`${pad}${theme.fg("dim", "│")}   ${theme.fg("dim", "… (/room for full text)")}`, usable, ""));
+            rows.push(truncateToWidth(`${pad}${theme.fg("dim", "│")}   ${theme.fg("dim", "… (/teams for full text)")}`, usable, ""));
           }
         }
       }
 
       rows.push(
         truncateToWidth(
-          `${pad}${theme.fg("dim", "└")} ${theme.fg(summaryColor, roomSummaryLine(d as RoomDetails))}${d.roomId ? theme.fg("dim", ` · ${d.roomId}`) : ""}`,
+          `${pad}${theme.fg("dim", "└")} ${theme.fg(summaryColor, teamSummaryLine(d as TeamDetails))}${d.teamId ? theme.fg("dim", ` · ${d.teamId}`) : ""}`,
           usable,
           "…",
         ),
@@ -469,9 +469,9 @@ export function renderRoomResult(
   };
 }
 
-// ── Background live widget (agents + rooms) ──────────────────────────────────
+// ── Background live widget (agents + teams) ──────────────────────────────────
 
-export class SubagentWidget implements Component {
+export class TeamWidget implements Component {
   private readonly theme: Theme;
   private animTimer: ReturnType<typeof setTimeout> | undefined;
   private disposed = false;
@@ -479,9 +479,9 @@ export class SubagentWidget implements Component {
   constructor(
     private readonly tui: TUI,
     theme: Theme | undefined,
-    private readonly getAgents: () => Subagent[],
+    private readonly getAgents: () => Agent[],
     private readonly isIdle: () => boolean,
-    private readonly getRooms: () => SubagentRoom[] = () => [],
+    private readonly getTeams: () => AgentTeam[] = () => [],
   ) {
     this.theme = safeTheme(theme);
   }
@@ -511,13 +511,13 @@ export class SubagentWidget implements Component {
 
   render(width: number): string[] {
     const agents = this.getAgents();
-    const rooms = this.getRooms();
-    if (agents.length === 0 && rooms.length === 0) {
+    const teams = this.getTeams();
+    if (agents.length === 0 && teams.length === 0) {
       this.stopSpinner();
       return [];
     }
 
-    const anyRunning = agents.some((a) => a.isRunning) || rooms.some((r) => r.isRunning);
+    const anyRunning = agents.some((a) => a.isRunning) || teams.some((t) => t.isRunning);
     if (anyRunning) this.scheduleSpinner();
     else this.stopSpinner();
 
@@ -530,28 +530,28 @@ export class SubagentWidget implements Component {
 
     const lines: string[] = [];
 
-    for (const room of rooms) {
-      const icon = statusIcon(room.status, theme);
-      const label = `${theme.fg("accent", "[Room]")} ${theme.fg("text", room.topic)}`;
-      const active = room.activeActivity;
-      const activity = room.isRunning
+    for (const team of teams) {
+      const icon = statusIcon(team.status, theme);
+      const label = `${theme.fg("accent", "[Team]")} ${theme.fg("text", team.topic)}`;
+      const active = team.activeActivity;
+      const activity = team.isRunning
         ? active
           ? `${active.member}${active.tool ? ` · ${formatActivity(active.tool, active.target)}` : " · thinking"}`
           : "Coordinating"
-        : room.status === "consensus"
+        : team.status === "consensus"
           ? "Consensus"
-          : room.status === "aborted"
+          : team.status === "aborted"
             ? "Stopped"
-            : room.status === "error"
-              ? `Error${room.error ? `: ${room.error}` : ""}`
-              : room.status;
-      const elapsed = (room.completedAt ?? now) - room.startedAt;
+            : team.status === "error"
+              ? `Error${team.error ? `: ${team.error}` : ""}`
+              : team.status;
+      const elapsed = (team.completedAt ?? now) - team.startedAt;
       const stats = theme.fg(
         "dim",
-        ` · R${room.currentRound}/${room.maxRounds} · ${room.totalToolUses} tools · ${formatDuration(elapsed)} · ${room.id}`,
+        ` · R${team.currentRound}/${team.maxRounds} · ${team.totalToolUses} tools · ${formatDuration(elapsed)} · ${team.id}`,
       );
       lines.push(
-        ` ${icon} ${label}${theme.fg("dim", " · ")}${theme.fg(room.status === "error" ? "error" : "muted", activity)}${stats}`,
+        ` ${icon} ${label}${theme.fg("dim", " · ")}${theme.fg(team.status === "error" ? "error" : "muted", activity)}${stats}`,
       );
     }
 
@@ -596,7 +596,7 @@ export class SubagentWidget implements Component {
 
 export type NotificationDetails = AgentDetails & { id: string; resultPreview?: string };
 
-export const renderSubagentNotification: MessageRenderer<NotificationDetails> = (message, options, rawTheme) => {
+export const renderAgentNotification: MessageRenderer<NotificationDetails> = (message, options, rawTheme) => {
   const theme = safeTheme(rawTheme);
   const d = message.details;
   const pad = " ".repeat(Math.max(0, options.outputPad ?? 1));
@@ -609,7 +609,7 @@ export const renderSubagentNotification: MessageRenderer<NotificationDetails> = 
       const usable = viewportWidth(Math.max(1, width));
       const status = d?.status ?? "completed";
       const icon = statusIcon(status, theme);
-      const title = theme.bold(theme.fg("toolTitle", "Subagent"));
+      const title = theme.bold(theme.fg("toolTitle", "Agent"));
       const desc = d?.description ? ` ${theme.fg("muted", d.description)}` : "";
       const meta = formatModelMeta(d?.model, d?.thinking);
       const metaPart = meta ? theme.fg("dim", ` · ${meta}`) : "";
@@ -649,9 +649,9 @@ export const renderSubagentNotification: MessageRenderer<NotificationDetails> = 
   };
 };
 
-export type RoomNotificationDetails = RoomDetails & { id: string };
+export type TeamNotificationDetails = TeamDetails & { id: string };
 
-export const renderRoomNotification: MessageRenderer<RoomNotificationDetails> = (message, options, rawTheme) => {
+export const renderTeamNotification: MessageRenderer<TeamNotificationDetails> = (message, options, rawTheme) => {
   const theme = safeTheme(rawTheme);
   const d = message.details;
   const pad = " ".repeat(Math.max(0, options.outputPad ?? 1));
@@ -664,16 +664,16 @@ export const renderRoomNotification: MessageRenderer<RoomNotificationDetails> = 
       const usable = viewportWidth(Math.max(1, width));
       const status = d?.status ?? "completed";
       const icon = statusIcon(status, theme);
-      const title = theme.bold(theme.fg("toolTitle", "Discuss"));
+      const title = theme.bold(theme.fg("toolTitle", "Team"));
       const topic = d?.topic ? ` ${theme.fg("muted", d.topic)}` : "";
-      const id = d?.id ?? d?.roomId;
+      const id = d?.id ?? d?.teamId;
       const idPart = id ? theme.fg("dim", ` · ${id}`) : "";
       const head = truncateToWidth(`${pad}${icon} ${title}${topic}${idPart}`, usable, "…");
 
       const summaryColor =
         status === "error" ? "error" : status === "stopped" ? "dim" : status === "escalated" || status === "max_rounds" ? "warning" : "muted";
-      const summary = d?.status ? roomSummaryLine(d) : "Done";
-      const hint = !options.expanded ? theme.fg("dim", ` · ${hintText} · /room`) : "";
+      const summary = d?.status ? teamSummaryLine(d) : "Done";
+      const hint = !options.expanded ? theme.fg("dim", ` · ${hintText} · /teams`) : "";
       const subPrefix = `${pad}${theme.fg("dim", "└")} `;
       const fullSub = `${subPrefix}${theme.fg(summaryColor, summary)}${hint}`;
       const rows = [head, visibleWidth(fullSub) <= usable ? fullSub : truncateToWidth(`${subPrefix}${theme.fg(summaryColor, summary)}`, usable, "…")];

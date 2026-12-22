@@ -1,33 +1,33 @@
 /**
- * tools.ts — subagent and discussion room tools:
- *   subagent, get_subagent_result, steer_subagent,
- *   discuss, get_room, steer_room.
+ * tools.ts — single-agent and multi-agent team tools:
+ *   agent, get_agent, steer_agent,
+ *   team, get_team, steer_team.
  */
 
 import type { Model } from "@earendil-works/pi-ai";
 import type { AgentToolResult, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import type { Agent, SessionFactory } from "#src/agent";
 import { createChildSession, WILDCARD_ERROR } from "#src/child-session";
 import {
   type AgentDetails,
   agentDetails,
   formatReport,
-  formatRoomReport,
-  type RoomDetails,
-  type RoomMessageDetails,
-  roomDetails,
+  formatTeamReport,
+  type TeamDetails,
+  type TeamMessageDetails,
+  teamDetails,
 } from "#src/format";
-import type { SubagentManager } from "#src/manager";
+import type { TeamManager } from "#src/manager";
 import { isThinkingLevel, resolveModel, THINKING_LEVELS, type ThinkingLevel } from "#src/model";
 import type { ModePreset } from "#src/modes";
-import type { RoomParticipantConfig, SubagentRoom } from "#src/room";
-import type { SessionFactory, Subagent } from "#src/subagent";
-import { renderRoomResult, renderSelfShellCall, renderSubagentResult, type ToolRenderContextLike } from "#src/ui";
+import type { AgentTeam, TeamParticipantConfig } from "#src/team";
+import { renderAgentResult, renderSelfShellCall, renderTeamResult, type ToolRenderContextLike } from "#src/ui";
 
-export type Details = Partial<AgentDetails> | Partial<RoomDetails> | RoomMessageDetails;
+export type Details = Partial<AgentDetails> | Partial<TeamDetails> | TeamMessageDetails;
 
-const RESERVED_PARTICIPANT_NAMES = new Set(["all", "lead", "user", "room"]);
+const RESERVED_PARTICIPANT_NAMES = new Set(["all", "lead", "user", "team"]);
 const VALID_PARTICIPANT_NAME_RE = /^[\w-]+$/;
 
 const text = (msg: string, details: Details = {}): AgentToolResult<Details> => ({
@@ -100,8 +100,8 @@ function resolveChildConfig(
  *   background without interrupting it so the parent can respond immediately.
  */
 async function runForeground(
-  manager: SubagentManager,
-  agent: Subagent,
+  manager: TeamManager,
+  agent: Agent,
   signal: AbortSignal | undefined,
   onUpdate: ((r: AgentToolResult<Details>) => void) | undefined,
 ): Promise<AgentToolResult<Details>> {
@@ -140,14 +140,14 @@ async function runForeground(
   return text(formatReport(agent), agentDetails(agent));
 }
 
-async function runForegroundRoom(
-  manager: SubagentManager,
-  room: SubagentRoom,
+async function runForegroundTeam(
+  manager: TeamManager,
+  team: AgentTeam,
   signal: AbortSignal | undefined,
   onUpdate: ((r: AgentToolResult<Details>) => void) | undefined,
 ): Promise<AgentToolResult<Details>> {
-  const onAbort = () => room.abort();
-  if (signal?.aborted) room.abort();
+  const onAbort = () => team.abort();
+  if (signal?.aborted) team.abort();
   signal?.addEventListener("abort", onAbort, { once: true });
 
   let yielded = false;
@@ -156,29 +156,29 @@ async function runForegroundRoom(
     resolveYield = resolve;
   });
   const unregisterWaiter = manager.registerWaiter(() => {
-    if (!room.isRunning) return;
+    if (!team.isRunning) return;
     yielded = true;
     resolveYield();
   });
 
-  const update = () => onUpdate?.(text("Discussing…", roomDetails(room)));
-  const unsubscribe = room.onChange(update);
+  const update = () => onUpdate?.(text("Collaborating…", teamDetails(team)));
+  const unsubscribe = team.onChange(update);
   update();
   try {
-    await Promise.race([room.done, yieldPromise]);
+    await Promise.race([team.done, yieldPromise]);
   } finally {
     unregisterWaiter();
     unsubscribe();
     signal?.removeEventListener("abort", onAbort);
   }
 
-  if (yielded && room.isRunning) {
-    room.moveToBackground("user_message");
-    return text(formatRoomReport(room, { yieldedForUser: true }), roomDetails(room, true));
+  if (yielded && team.isRunning) {
+    team.moveToBackground("user_message");
+    return text(formatTeamReport(team, { yieldedForUser: true }), teamDetails(team, true));
   }
 
-  room.markDelivered();
-  return text(formatRoomReport(room), roomDetails(room));
+  team.markDelivered();
+  return text(formatTeamReport(team), teamDetails(team));
 }
 
 /**
@@ -186,7 +186,7 @@ async function runForegroundRoom(
  * Returns `true` when interrupted specifically by a user steer.
  */
 async function waitFor(
-  manager: SubagentManager,
+  manager: TeamManager,
   promise: Promise<void>,
   ms: number,
   signal: AbortSignal | undefined,
@@ -217,28 +217,28 @@ async function waitFor(
   return yielded;
 }
 
-// ── Single subagent tools ────────────────────────────────────────────────────
+// ── Single agent tools ───────────────────────────────────────────────────────
 
-export function createSubagentTool(
-  manager: SubagentManager,
+export function createAgentTool(
+  manager: TeamManager,
   factory: ChildSessionFactory = defaultFactory,
   getModes: ModePresetProvider = emptyModes,
 ) {
   return defineTool({
-    name: "subagent",
-    label: "Subagent",
-    promptSnippet: "Delegate a task to a subagent; run several in parallel in the background.",
+    name: "agent",
+    label: "Agent",
+    promptSnippet: "Delegate a task to an independent agent; run several in parallel in the background.",
     description:
-      "Run a task in a subagent with its own fresh session (or, with inherit_context, a fork of this conversation). " +
-      "By default the call blocks until the subagent finishes and returns its final answer " +
-      "(if the user sends a message while waiting, the subagent automatically moves to the background so you can reply right away). " +
+      "Run a task in a child agent with its own fresh session (or, with inherit_context, a fork of this conversation). " +
+      "By default the call blocks until the agent finishes and returns its final answer " +
+      "(if the user sends a message while waiting, the agent automatically moves to the background so you can reply right away). " +
       "With run_in_background: true it returns an id immediately and the result arrives later as a notification, " +
-      "so you can keep working or talking to the user; use get_subagent_result to check on it. " +
-      "Use resume with an id to continue a finished subagent with its context intact.",
+      "so you can keep working or talking to the user; use get_agent to check on it. " +
+      "Use resume with an id to continue a finished agent with its context intact.",
     renderShell: "self",
     parameters: Type.Object({
       prompt: Type.String({
-        description: "The complete task. A fresh subagent sees nothing of this conversation unless inherit_context is set.",
+        description: "The complete task. A fresh agent sees nothing of this conversation unless inherit_context is set.",
       }),
       description: Type.String({ description: "3-5 word label shown in the UI." }),
       mode: Type.Optional(
@@ -249,13 +249,13 @@ export function createSubagentTool(
       ),
       thinking: Type.Optional(Type.String({ description: `Thinking level: ${THINKING_LEVELS.join(", ")}.` })),
       tools: Type.Optional(
-        Type.Array(Type.String(), { description: "Optional explicit tool allowlist for the subagent." }),
+        Type.Array(Type.String(), { description: "Optional explicit tool allowlist for the agent." }),
       ),
-      inherit_context: Type.Optional(Type.Boolean({ description: "Fork this conversation into the subagent." })),
+      inherit_context: Type.Optional(Type.Boolean({ description: "Fork this conversation into the agent." })),
       run_in_background: Type.Optional(
         Type.Boolean({ description: "Return an id immediately; a notification arrives on completion." }),
       ),
-      resume: Type.Optional(Type.String({ description: "Id of a finished subagent to continue with this prompt." })),
+      resume: Type.Optional(Type.String({ description: "Id of a finished agent to continue with this prompt." })),
     }),
 
     renderCall(args, theme, context) {
@@ -268,17 +268,17 @@ export function createSubagentTool(
         args.inherit_context ? "forked" : "",
       ].filter(Boolean);
       const detail = badges.length > 0 ? ` (${badges.join(" · ")})` : undefined;
-      return renderSelfShellCall("Subagent", label, detail, theme, context as ToolRenderContextLike | undefined);
+      return renderSelfShellCall("Agent", label, detail, theme, context as ToolRenderContextLike | undefined);
     },
 
     renderResult(result, options, theme, context) {
-      return renderSubagentResult(result, options, theme, context as ToolRenderContextLike | undefined);
+      return renderAgentResult(result, options, theme, context as ToolRenderContextLike | undefined);
     },
 
     async execute(_toolCallId, params, signal, onUpdate, ctx) {
       const background = params.run_in_background === true;
 
-      let agent: Subagent;
+      let agent: Agent;
       if (params.resume) {
         const resumed = manager.resume(params.resume, params.prompt, background);
         if (typeof resumed === "string") return text(resumed);
@@ -305,8 +305,8 @@ export function createSubagentTool(
 
       if (background) {
         return text(
-          `Subagent ${agent.id} started in the background (${agent.description}). ` +
-            "You will be notified when it finishes; get_subagent_result checks on it.",
+          `Agent ${agent.id} started in the background (${agent.description}). ` +
+            "You will be notified when it finishes; get_agent checks on it.",
           agentDetails(agent, true),
         );
       }
@@ -315,16 +315,16 @@ export function createSubagentTool(
   });
 }
 
-export function createGetResultTool(manager: SubagentManager) {
+export function createGetAgentTool(manager: TeamManager) {
   return defineTool({
-    name: "get_subagent_result",
-    label: "Subagent result",
+    name: "get_agent",
+    label: "Agent status",
     description:
-      "Check a subagent's status and result. Returns immediately by default; set wait: true to block until it finishes (up to timeout_seconds, or earlier if the user sends a message).",
+      "Check an agent's status and result. Returns immediately by default; set wait: true to block until it finishes (up to timeout_seconds, or earlier if the user sends a message).",
     renderShell: "self",
     parameters: Type.Object({
-      id: Type.String({ description: "The subagent id." }),
-      wait: Type.Optional(Type.Boolean({ description: "Block until the subagent finishes. Default false." })),
+      id: Type.String({ description: "The agent id." }),
+      wait: Type.Optional(Type.Boolean({ description: "Block until the agent finishes. Default false." })),
       timeout_seconds: Type.Optional(
         Type.Number({ description: "Maximum wait when wait is true. Default 300.", minimum: 1 }),
       ),
@@ -332,7 +332,7 @@ export function createGetResultTool(manager: SubagentManager) {
 
     renderCall(args, theme, context) {
       return renderSelfShellCall(
-        "Subagent Result",
+        "Agent",
         args.id ?? "",
         args.wait ? " (wait)" : undefined,
         theme,
@@ -341,12 +341,12 @@ export function createGetResultTool(manager: SubagentManager) {
     },
 
     renderResult(result, options, theme, context) {
-      return renderSubagentResult(result, options, theme, context as ToolRenderContextLike | undefined);
+      return renderAgentResult(result, options, theme, context as ToolRenderContextLike | undefined);
     },
 
     async execute(_toolCallId, params, signal, onUpdate) {
       const agent = manager.get(params.id);
-      if (!agent) return text(`No subagent with id "${params.id}" in this session.`);
+      if (!agent) return text(`No agent with id "${params.id}" in this session.`);
       let yielded = false;
       if (params.wait && agent.isRunning) {
         const update = () => onUpdate?.(text("Running…", agentDetails(agent)));
@@ -364,44 +364,44 @@ export function createGetResultTool(manager: SubagentManager) {
   });
 }
 
-export function createSteerTool(manager: SubagentManager) {
+export function createSteerAgentTool(manager: TeamManager) {
   return defineTool({
-    name: "steer_subagent",
-    label: "Steer subagent",
-    description: "Send a message to a running subagent; it sees it after its current tool call.",
+    name: "steer_agent",
+    label: "Steer agent",
+    description: "Send a message to a running agent; it sees it after its current tool call.",
     renderShell: "self",
     parameters: Type.Object({
-      id: Type.String({ description: "The subagent id." }),
+      id: Type.String({ description: "The agent id." }),
       message: Type.String({ description: "The message to deliver." }),
     }),
 
     renderCall(args, theme, context) {
       const preview = args.message ? args.message.replace(/\s+/g, " ").trim().slice(0, 60) : "";
       const detail = preview ? ` · ${preview}${args.message && args.message.length > 60 ? "…" : ""}` : undefined;
-      return renderSelfShellCall("Steer Subagent", args.id ?? "", detail, theme, context as ToolRenderContextLike | undefined);
+      return renderSelfShellCall("Steer Agent", args.id ?? "", detail, theme, context as ToolRenderContextLike | undefined);
     },
 
     renderResult(result, options, theme, context) {
-      return renderSubagentResult(result, options, theme, context as ToolRenderContextLike | undefined);
+      return renderAgentResult(result, options, theme, context as ToolRenderContextLike | undefined);
     },
 
     async execute(_toolCallId, params) {
       const agent = manager.get(params.id);
-      if (!agent) return text(`No subagent with id "${params.id}" in this session.`);
+      if (!agent) return text(`No agent with id "${params.id}" in this session.`);
       const ok = await agent.steer(params.message);
-      return text(ok ? `Message delivered to subagent ${agent.id}.` : `Subagent ${agent.id} is not running.`);
+      return text(ok ? `Message delivered to agent ${agent.id}.` : `Agent ${agent.id} is not running.`);
     },
   });
 }
 
-// ── Discussion room tools ────────────────────────────────────────────────────
+// ── Multi-agent team tools ───────────────────────────────────────────────────
 
 const ParticipantSchema = Type.Object({
   name: Type.String({
     description: 'Short unique handle used for @mentions (letters, digits, "_", "-"), e.g. "coder" or "reviewer".',
   }),
   role: Type.String({
-    description: "Free-form responsibility injected into this participant's room prompt.",
+    description: "Free-form responsibility injected into this participant's team prompt.",
   }),
   mode: Type.Optional(
     Type.String({ description: "Optional mode preset name (reuses configured model, thinking, prompt, and tools)." }),
@@ -418,36 +418,36 @@ const ParticipantSchema = Type.Object({
   ),
 });
 
-export function createDiscussTool(
-  manager: SubagentManager,
+export function createTeamTool(
+  manager: TeamManager,
   factory: ChildSessionFactory = defaultFactory,
   getModes: ModePresetProvider = emptyModes,
 ) {
   return defineTool({
-    name: "discuss",
-    label: "Discuss",
+    name: "team",
+    label: "Team",
     promptSnippet:
-      "Collaborate across multiple subagents in a shared room for design debates or coding-and-review loops until consensus.",
+      "Run a multi-agent team (coding + review, auditing, debugging, or design debates) where agents iterate on a shared board until consensus.",
     description:
-      "Start a multi-subagent collaboration room where named subagents (optionally with different models, modes, or tool sets) " +
-      "iterate on a shared board via `post_room` until they reach consensus, escalate a decision, or hit max_rounds. " +
-      "Works for both read-only planning/design debates and hands-on coding plus review loops. " +
+      "Start a multi-agent collaboration team where named agents (optionally with different models, modes, or tool sets) " +
+      "work autonomously and iterate on a shared board via `post_team` until they reach consensus, escalate a decision, or hit max_rounds. " +
+      "Supports hands-on coding + review/audit loops, collaborative debugging, and design debates. " +
       "Returns the agreed outcome and a concise log; the first participant starts.",
     renderShell: "self",
     parameters: Type.Object({
-      description: Type.String({ description: "Short topic title shown in the UI." }),
+      description: Type.String({ description: "Short task or topic title shown in the UI." }),
       prompt: Type.String({
-        description: "The distilled problem brief: goal, constraints, relevant file paths, and acceptance criteria.",
+        description: "The distilled task brief: goal, constraints, relevant file paths, and acceptance criteria.",
       }),
       participants: Type.Array(ParticipantSchema, {
-        description: "At least 2 participants. The first participant opens with the initial proposal.",
+        description: "At least 2 participants. The first participant opens with the initial implementation or proposal.",
         minItems: 2,
       }),
       max_rounds: Type.Optional(
         Type.Number({ description: "Maximum total posts across all participants (default 6, max 20).", minimum: 1, maximum: 20 }),
       ),
       run_in_background: Type.Optional(
-        Type.Boolean({ description: "Return the room id immediately; a notification arrives when the discussion settles." }),
+        Type.Boolean({ description: "Return the team id immediately; a notification arrives when the team settles." }),
       ),
     }),
 
@@ -467,20 +467,20 @@ export function createDiscussTool(
         args.max_rounds ? `max ${args.max_rounds}` : "",
       ].filter(Boolean);
       const detail = badges.length > 0 ? ` (${badges.join(" · ")})` : undefined;
-      return renderSelfShellCall("Discuss", args.description ?? "", detail, theme, context as ToolRenderContextLike | undefined);
+      return renderSelfShellCall("Team", args.description ?? "", detail, theme, context as ToolRenderContextLike | undefined);
     },
 
     renderResult(result, options, theme, context) {
-      return renderRoomResult(result, options, theme, context as ToolRenderContextLike | undefined);
+      return renderTeamResult(result, options, theme, context as ToolRenderContextLike | undefined);
     },
 
     async execute(_toolCallId, params, signal, onUpdate, ctx) {
       if (!Array.isArray(params.participants) || params.participants.length < 2) {
-        return text("At least 2 participants are required for a discussion room.");
+        return text("At least 2 participants are required for an agent team.");
       }
 
       const seenNames = new Set<string>();
-      const resolvedParticipants: RoomParticipantConfig[] = [];
+      const resolvedParticipants: TeamParticipantConfig[] = [];
       for (const p of params.participants) {
         const name = p.name.trim();
         if (!name || !VALID_PARTICIPANT_NAME_RE.test(name)) {
@@ -514,7 +514,7 @@ export function createDiscussTool(
       }
 
       const background = params.run_in_background === true;
-      const room = manager.createRoom({
+      const team = manager.createTeam({
         topic: params.description,
         prompt: params.prompt,
         participants: resolvedParticipants,
@@ -525,26 +525,26 @@ export function createDiscussTool(
 
       if (background) {
         return text(
-          `Discussion room ${room.id} started in the background (${room.topic}). ` +
-            "You will be notified when it concludes; use get_room to inspect progress or /room to watch live.",
-          roomDetails(room, true),
+          `Team ${team.id} started in the background (${team.topic}). ` +
+            "You will be notified when it concludes; use get_team to inspect progress or /teams to watch live.",
+          teamDetails(team, true),
         );
       }
-      return runForegroundRoom(manager, room, signal, onUpdate);
+      return runForegroundTeam(manager, team, signal, onUpdate);
     },
   });
 }
 
-export function createGetRoomTool(manager: SubagentManager) {
+export function createGetTeamTool(manager: TeamManager) {
   return defineTool({
-    name: "get_room",
-    label: "Room status",
+    name: "get_team",
+    label: "Team status",
     description:
-      "Check a discussion room's status, wait for it to conclude, or read a specific post verbatim by message_seq.",
+      "Check an agent team's status, wait for it to conclude, or read a specific post verbatim by message_seq.",
     renderShell: "self",
     parameters: Type.Object({
-      id: Type.String({ description: "The discussion room id." }),
-      wait: Type.Optional(Type.Boolean({ description: "Block until the room concludes. Default false." })),
+      id: Type.String({ description: "The team id." }),
+      wait: Type.Optional(Type.Boolean({ description: "Block until the team concludes. Default false." })),
       timeout_seconds: Type.Optional(
         Type.Number({ description: "Maximum wait when wait is true. Default 300.", minimum: 1 }),
       ),
@@ -559,64 +559,64 @@ export function createGetRoomTool(manager: SubagentManager) {
         args.message_seq !== undefined ? `#${args.message_seq}` : "",
       ].filter(Boolean);
       const detail = badges.length > 0 ? ` (${badges.join(" · ")})` : undefined;
-      return renderSelfShellCall("Room", args.id ?? "", detail, theme, context as ToolRenderContextLike | undefined);
+      return renderSelfShellCall("Team", args.id ?? "", detail, theme, context as ToolRenderContextLike | undefined);
     },
 
     renderResult(result, options, theme, context) {
-      return renderRoomResult(result, options, theme, context as ToolRenderContextLike | undefined);
+      return renderTeamResult(result, options, theme, context as ToolRenderContextLike | undefined);
     },
 
     async execute(_toolCallId, params, signal, onUpdate) {
-      const room = manager.getRoom(params.id);
-      if (!room) return text(`No discussion room with id "${params.id}" in this session.`);
+      const team = manager.getTeam(params.id);
+      if (!team) return text(`No team with id "${params.id}" in this session.`);
 
       if (params.message_seq !== undefined) {
-        const found = room.messages.some((m) => m.seq === params.message_seq);
-        const msgDetails: RoomMessageDetails = {
-          kind: "room_message",
-          roomId: room.id,
-          topic: room.topic,
+        const found = team.messages.some((m) => m.seq === params.message_seq);
+        const msgDetails: TeamMessageDetails = {
+          kind: "team_message",
+          teamId: team.id,
+          topic: team.topic,
           seq: params.message_seq,
           found,
         };
-        return text(formatRoomReport(room, { messageSeq: params.message_seq }), msgDetails);
+        return text(formatTeamReport(team, { messageSeq: params.message_seq }), msgDetails);
       }
 
       let yielded = false;
-      if (params.wait && room.isRunning) {
-        const update = () => onUpdate?.(text("Discussing…", roomDetails(room)));
-        const unsubscribe = room.onChange(update);
+      if (params.wait && team.isRunning) {
+        const update = () => onUpdate?.(text("Collaborating…", teamDetails(team)));
+        const unsubscribe = team.onChange(update);
         update();
         try {
-          yielded = await waitFor(manager, room.done, (params.timeout_seconds ?? 300) * 1000, signal);
+          yielded = await waitFor(manager, team.done, (params.timeout_seconds ?? 300) * 1000, signal);
         } finally {
           unsubscribe();
         }
       }
-      if (!room.isRunning) room.markDelivered();
-      return text(formatRoomReport(room, { yieldedForUser: yielded && room.isRunning }), roomDetails(room));
+      if (!team.isRunning) team.markDelivered();
+      return text(formatTeamReport(team, { yieldedForUser: yielded && team.isRunning }), teamDetails(team));
     },
   });
 }
 
-export function createSteerRoomTool(manager: SubagentManager) {
+export function createSteerTeamTool(manager: TeamManager) {
   return defineTool({
-    name: "steer_room",
-    label: "Steer room",
+    name: "steer_team",
+    label: "Steer team",
     description:
-      "Send guidance to a running discussion room, or reopen a concluded room with follow-up instructions while preserving every participant's context.",
+      "Send guidance to a running agent team, or reopen a concluded team with follow-up instructions while preserving every participant's context.",
     renderShell: "self",
     parameters: Type.Object({
-      id: Type.String({ description: "The discussion room id." }),
-      message: Type.String({ description: "Guidance, decision, or follow-up prompt to inject into the room." }),
+      id: Type.String({ description: "The team id." }),
+      message: Type.String({ description: "Guidance, decision, or follow-up prompt to inject into the team." }),
       target: Type.Optional(
         Type.String({ description: 'Optional participant name to address directly (defaults to "all").' }),
       ),
       extra_rounds: Type.Optional(
-        Type.Number({ description: "Extra posts to allow when reopening a finished room (default 3).", minimum: 1, maximum: 10 }),
+        Type.Number({ description: "Extra posts to allow when reopening a finished team (default 3).", minimum: 1, maximum: 10 }),
       ),
       run_in_background: Type.Optional(
-        Type.Boolean({ description: "When reopening a finished room, return immediately instead of waiting." }),
+        Type.Boolean({ description: "When reopening a finished team, return immediately instead of waiting." }),
       ),
     }),
 
@@ -625,58 +625,58 @@ export function createSteerRoomTool(manager: SubagentManager) {
       const preview = args.message ? args.message.replace(/\s+/g, " ").trim().slice(0, 50) : "";
       const parts = [target, preview ? `${preview}${args.message && args.message.length > 50 ? "…" : ""}` : ""].filter(Boolean);
       const detail = parts.length > 0 ? ` · ${parts.join(" ")}` : undefined;
-      return renderSelfShellCall("Steer Room", args.id ?? "", detail, theme, context as ToolRenderContextLike | undefined);
+      return renderSelfShellCall("Steer Team", args.id ?? "", detail, theme, context as ToolRenderContextLike | undefined);
     },
 
     renderResult(result, options, theme, context) {
-      return renderRoomResult(result, options, theme, context as ToolRenderContextLike | undefined);
+      return renderTeamResult(result, options, theme, context as ToolRenderContextLike | undefined);
     },
 
     async execute(_toolCallId, params, signal, onUpdate) {
-      const room = manager.getRoom(params.id);
-      if (!room) return text(`No discussion room with id "${params.id}" in this session.`);
+      const team = manager.getTeam(params.id);
+      if (!team) return text(`No team with id "${params.id}" in this session.`);
 
       if (signal?.aborted) {
-        return text(`Aborted before steering room ${room.id}.`, roomDetails(room));
+        return text(`Aborted before steering team ${team.id}.`, teamDetails(team));
       }
 
       const target = params.target?.trim() || "all";
-      if (target !== "all" && !room.members.has(target)) {
-        return text(`Unknown participant "${target}" in room ${room.id}. Members: ${room.memberOrder.join(", ")}.`);
+      if (target !== "all" && !team.members.has(target)) {
+        return text(`Unknown participant "${target}" in team ${team.id}. Members: ${team.memberOrder.join(", ")}.`);
       }
 
-      if (room.isRunning) {
-        if (room.steer("lead", params.message, target)) {
+      if (team.isRunning) {
+        if (team.steer("lead", params.message, target)) {
           return text(
-            `Guidance delivered to ${target === "all" ? "all participants" : `@${target}`} in running room ${room.id}.`,
-            roomDetails(room),
+            `Guidance delivered to ${target === "all" ? "all participants" : `@${target}`} in running team ${team.id}.`,
+            teamDetails(team),
           );
         }
-        // Room was already settling; wait for it to finish (abort-aware) before reopening.
-        const yielded = await waitFor(manager, room.done, 30_000, signal);
+        // Team was already settling; wait for it to finish (abort-aware) before reopening.
+        const yielded = await waitFor(manager, team.done, 30_000, signal);
         if (signal?.aborted) {
-          return text(`Aborted before room ${room.id} could be reopened.`, roomDetails(room));
+          return text(`Aborted before team ${team.id} could be reopened.`, teamDetails(team));
         }
-        if (yielded && room.isRunning) {
+        if (yielded && team.isRunning) {
           return text(
-            `Yielded while waiting for room ${room.id} to settle so you can respond to the user; retry steer_room once it finishes.`,
-            roomDetails(room),
+            `Yielded while waiting for team ${team.id} to settle so you can respond to the user; retry steer_team once it finishes.`,
+            teamDetails(team),
           );
         }
-        if (room.isRunning) {
+        if (team.isRunning) {
           return text(
-            `Timed out waiting for room ${room.id} to finish settling; retry steer_room once it finishes.`,
-            roomDetails(room),
+            `Timed out waiting for team ${team.id} to finish settling; retry steer_team once it finishes.`,
+            teamDetails(team),
           );
         }
       }
 
       if (signal?.aborted) {
-        return text(`Aborted before room ${room.id} could be reopened.`, roomDetails(room));
+        return text(`Aborted before team ${team.id} could be reopened.`, teamDetails(team));
       }
 
       const background = params.run_in_background === true;
-      const resumed = manager.continueRoom(room.id, params.message, {
+      const resumed = manager.continueTeam(team.id, params.message, {
         target,
         extraRounds: params.extra_rounds ?? 3,
         background,
@@ -684,9 +684,9 @@ export function createSteerRoomTool(manager: SubagentManager) {
       if (typeof resumed === "string") return text(resumed);
 
       if (background) {
-        return text(`Reopened discussion room ${room.id} in the background.`, roomDetails(room, true));
+        return text(`Reopened team ${team.id} in the background.`, teamDetails(team, true));
       }
-      return runForegroundRoom(manager, room, signal, onUpdate);
+      return runForegroundTeam(manager, team, signal, onUpdate);
     },
   });
 }

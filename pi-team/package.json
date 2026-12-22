@@ -1,5 +1,5 @@
 {
-  "name": "pi-subagents",
+  "name": "pi-team",
   "version": "0.1.0",
   "type": "module",
   "files": [
@@ -8,14 +8,14 @@
   "imports": {
     "#src/*": "./src/*"
   },
-  "description": "In-process subagents for Pi: delegate tasks in the foreground or background.",
+  "description": "In-process agents and multi-agent collaboration teams for Pi: delegate tasks or run coding, audit, debug, and design loops.",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/openmonday/pi-extensions.git",
-    "directory": "pi-subagents"
+    "directory": "pi-team"
   },
-  "homepage": "https://github.com/openmonday/pi-extensions/tree/main/pi-subagents#readme",
+  "homepage": "https://github.com/openmonday/pi-extensions/tree/main/pi-team#readme",
   "bugs": {
     "url": "https://github.com/openmonday/pi-extensions/issues"
   },
@@ -23,6 +23,8 @@
     "pi-package",
     "pi",
     "pi-extension",
+    "team",
+    "multi-agent",
     "subagent",
     "agent",
     "autonomous"

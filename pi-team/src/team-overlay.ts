@@ -1,16 +1,16 @@
 /**
- * room-overlay.ts — interactive `/room` overlay for watching live multi-agent
- * discussions, inspecting per-member tool traces, and injecting user guidance.
+ * team-overlay.ts — interactive `/teams` overlay for watching live multi-agent
+ * teams, inspecting per-member tool traces, and injecting user guidance.
  */
 
 import { getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, Markdown, matchesKey, stripTerminalSequences, type TUI, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { formatActivity, formatDuration, roomStatusLabel } from "#src/format";
-import type { RoomArchiveSnapshot, RoomMessage, SubagentRoom } from "#src/room";
+import { formatActivity, formatDuration, teamStatusLabel } from "#src/format";
+import type { AgentTeam, TeamArchiveSnapshot, TeamMessage } from "#src/team";
 
-export type RoomSource =
-  | { kind: "live"; room: SubagentRoom }
-  | { kind: "archive"; snapshot: RoomArchiveSnapshot };
+export type TeamSource =
+  | { kind: "live"; team: AgentTeam }
+  | { kind: "archive"; snapshot: TeamArchiveSnapshot };
 
 const SPINNER_INTERVAL_MS = 80;
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
@@ -18,8 +18,8 @@ const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "graphem
 const BRACKETED_PASTE_START = "\x1b[200~";
 const BRACKETED_PASTE_END = "\x1b[201~";
 
-function sourceId(src: RoomSource): string {
-  return src.kind === "live" ? src.room.id : src.snapshot.roomId;
+function sourceId(src: TeamSource): string {
+  return src.kind === "live" ? src.team.id : src.snapshot.teamId;
 }
 
 function dropLastGrapheme(text: string): string {
@@ -88,15 +88,15 @@ function verdictBadgeColor(verdict: string): "success" | "warning" | "error" | "
   }
 }
 
-export class RoomOverlay implements Component {
+export class TeamOverlay implements Component {
   private readonly theme: Theme;
-  /** Track selection by stable room ID so source reordering never shifts focus. */
+  /** Track selection by stable team ID so source reordering never shifts focus. */
   private selectedId: string | undefined;
   private tab: "chat" | "activity" = "chat";
   private scrollOffset = 0;
   private followTail = true;
   private inputMode = false;
-  private draftRoomId: string | undefined;
+  private draftTeamId: string | undefined;
   private draft = "";
   private flash: string | undefined;
   private flashTimer: ReturnType<typeof setTimeout> | undefined;
@@ -107,13 +107,13 @@ export class RoomOverlay implements Component {
   constructor(
     private readonly tui: TUI,
     theme: Theme | undefined,
-    private readonly getSources: () => RoomSource[],
-    initialRoomId: string | undefined,
+    private readonly getSources: () => TeamSource[],
+    initialTeamId: string | undefined,
     private readonly done: () => void,
   ) {
     this.theme = safeTheme(theme);
     const sources = this.getSources();
-    const match = initialRoomId ? sources.find((s) => sourceId(s) === initialRoomId) : undefined;
+    const match = initialTeamId ? sources.find((s) => sourceId(s) === initialTeamId) : undefined;
     const chosen = match ?? sources.at(-1);
     this.selectedId = chosen ? sourceId(chosen) : undefined;
     this.subscribeLive();
@@ -125,7 +125,7 @@ export class RoomOverlay implements Component {
     for (const src of this.getSources()) {
       if (src.kind === "live") {
         this.unsubs.push(
-          src.room.onChange(() => {
+          src.team.onChange(() => {
             if (!this.disposed) this.tui.requestRender();
           }),
         );
@@ -133,7 +133,7 @@ export class RoomOverlay implements Component {
     }
   }
 
-  private currentSource(): { source: RoomSource; index: number; total: number } | undefined {
+  private currentSource(): { source: TeamSource; index: number; total: number } | undefined {
     const sources = this.getSources();
     if (sources.length === 0) return undefined;
     let index = this.selectedId ? sources.findIndex((s) => sourceId(s) === this.selectedId) : -1;
@@ -184,7 +184,7 @@ export class RoomOverlay implements Component {
     if (this.inputMode) {
       if (matchesKey(data, "escape")) {
         this.inputMode = false;
-        this.draftRoomId = undefined;
+        this.draftTeamId = undefined;
         this.draft = "";
         this.tui.requestRender();
         return;
@@ -193,7 +193,7 @@ export class RoomOverlay implements Component {
         const text = this.draft.trim();
         if (!text) {
           this.inputMode = false;
-          this.draftRoomId = undefined;
+          this.draftTeamId = undefined;
           this.draft = "";
           this.tui.requestRender();
           return;
@@ -201,7 +201,7 @@ export class RoomOverlay implements Component {
         const ok = this.submitUserNote(text);
         if (ok) {
           this.inputMode = false;
-          this.draftRoomId = undefined;
+          this.draftTeamId = undefined;
           this.draft = "";
         }
         this.tui.requestRender();
@@ -246,13 +246,13 @@ export class RoomOverlay implements Component {
     }
     if (data === "m") {
       const cur = this.currentSource();
-      if (cur?.source.kind === "live" && cur.source.room.isAcceptingSteer) {
+      if (cur?.source.kind === "live" && cur.source.team.isAcceptingSteer) {
         this.inputMode = true;
-        this.draftRoomId = cur.source.room.id;
+        this.draftTeamId = cur.source.team.id;
         this.draft = "";
         this.tui.requestRender();
       } else {
-        this.setFlash("Room is not running — use steer_room to continue it.");
+        this.setFlash("Team is not running — use steer_team to continue it.");
       }
       return;
     }
@@ -291,11 +291,11 @@ export class RoomOverlay implements Component {
   }
 
   private submitUserNote(raw: string): boolean {
-    const targetId = this.draftRoomId ?? this.selectedId;
+    const targetId = this.draftTeamId ?? this.selectedId;
     const src = this.getSources().find((s) => sourceId(s) === targetId);
-    if (src?.kind !== "live" || !src.room.isAcceptingSteer) {
+    if (src?.kind !== "live" || !src.team.isAcceptingSteer) {
       // Preserve draft so user can copy or inspect it; Esc cancels explicitly.
-      this.setFlash("Room already finished (Esc to discard draft).");
+      this.setFlash("Team already finished (Esc to discard draft).");
       return false;
     }
 
@@ -304,20 +304,20 @@ export class RoomOverlay implements Component {
     if (raw.startsWith("@")) {
       const mention = raw.match(/^@([\w-]+)(?:\s+([\s\S]+))?$/);
       if (!mention) {
-        this.setFlash(`Invalid @mention. Use @${src.room.memberOrder[0] ?? "name"} <msg> or @room <msg>.`);
+        this.setFlash(`Invalid @mention. Use @${src.team.memberOrder[0] ?? "name"} <msg> or @team <msg>.`);
         return false;
       }
       const [, handle, rest] = mention;
       const lower = handle!.toLowerCase();
-      if (lower === "room" || lower === "all") {
+      if (lower === "team" || lower === "all") {
         target = "all";
         body = (rest ?? "").trim();
-      } else if (src.room.members.has(handle!)) {
+      } else if (src.team.members.has(handle!)) {
         target = handle!;
         body = (rest ?? "").trim();
       } else {
         // Never silently broadcast an unknown @mention; preserve the draft so user can fix the typo.
-        this.setFlash(`Unknown @${handle}. Members: ${src.room.memberOrder.join(", ")} (or @room)`);
+        this.setFlash(`Unknown @${handle}. Members: ${src.team.memberOrder.join(", ")} (or @team)`);
         return false;
       }
       if (!body) {
@@ -326,12 +326,12 @@ export class RoomOverlay implements Component {
       }
     }
 
-    const ok = src.room.steer("user", body, target);
-    this.setFlash(ok ? `Sent to ${target === "all" ? "@room" : `@${target}`}` : "Could not deliver message.");
+    const ok = src.team.steer("user", body, target);
+    this.setFlash(ok ? `Sent to ${target === "all" ? "@team" : `@${target}`}` : "Could not deliver message.");
     return true;
   }
 
-  private renderMessageBlock(msg: RoomMessage, width: number): string[] {
+  private renderMessageBlock(msg: TeamMessage, width: number): string[] {
     const theme = this.theme;
     const rows: string[] = [];
     const badge = theme.fg(verdictBadgeColor(msg.verdict), `[${msg.verdict}]`);
@@ -367,10 +367,10 @@ export class RoomOverlay implements Component {
     return rows;
   }
 
-  private renderChatBody(messages: readonly RoomMessage[], isRunning: boolean, width: number): string[] {
+  private renderChatBody(messages: readonly TeamMessage[], isRunning: boolean, width: number): string[] {
     const theme = this.theme;
     if (messages.length === 0) {
-      return [theme.fg("dim", isRunning ? `${spinnerGlyph()} Waiting for the first post…` : "No messages in this room.")];
+      return [theme.fg("dim", isRunning ? `${spinnerGlyph()} Waiting for the first post…` : "No messages in this team.")];
     }
     const rows: string[] = [];
     for (const msg of messages) {
@@ -379,7 +379,7 @@ export class RoomOverlay implements Component {
     return rows;
   }
 
-  private renderActivityBody(src: RoomSource, width: number): string[] {
+  private renderActivityBody(src: TeamSource, width: number): string[] {
     const theme = this.theme;
     const rows: string[] = [];
     if (src.kind === "archive") {
@@ -392,7 +392,7 @@ export class RoomOverlay implements Component {
       return rows;
     }
 
-    for (const member of src.room.members.values()) {
+    for (const member of src.team.members.values()) {
       const running = member.agent.isRunning;
       const icon = running ? theme.fg("accent", spinnerGlyph()) : theme.fg("success", "●");
       const meta = [
@@ -431,7 +431,7 @@ export class RoomOverlay implements Component {
 
   private renderInputFooter(innerWidth: number): string {
     const theme = this.theme;
-    const prompt = innerWidth >= 44 ? "Message (@name/@room): " : innerWidth >= 20 ? "Msg: " : "> ";
+    const prompt = innerWidth >= 44 ? "Message (@name/@team): " : innerWidth >= 20 ? "Msg: " : "> ";
     const cursor = "▏";
     const draftBudget = Math.max(0, innerWidth - visibleWidth(prompt) - visibleWidth(cursor));
     const visibleDraft = tailToWidth(this.draft, draftBudget);
@@ -454,7 +454,7 @@ export class RoomOverlay implements Component {
         const visibleDraft = tailToWidth(this.draft, budget);
         return [truncateToWidth(`${theme.fg("text", visibleDraft)}${theme.fg("accent", cursor)}`, safeWidth, "")];
       }
-      return [truncateToWidth(cur ? "Room" : "None", safeWidth, "")];
+      return [truncateToWidth(cur ? "Team" : "None", safeWidth, "")];
     }
 
     const innerWidth = safeWidth - 4;
@@ -472,9 +472,9 @@ export class RoomOverlay implements Component {
       this.stopSpinner();
       return [
         top,
-        frameLine(theme.bold(theme.fg("toolTitle", "Discussion Room"))),
+        frameLine(theme.bold(theme.fg("toolTitle", "Agent Teams"))),
         sep,
-        frameLine(theme.fg("dim", "No discussion rooms in this session yet. Use /discuss or the discuss tool.")),
+        frameLine(theme.fg("dim", "No agent teams in this session yet. Use /team or the team tool.")),
         sep,
         frameLine(theme.fg("dim", "Esc close")),
         bottom,
@@ -482,26 +482,26 @@ export class RoomOverlay implements Component {
     }
 
     const { source: src, index: selectedIdx, total: sourceCount } = cur;
-    const isRunning = src.kind === "live" && src.room.isRunning;
+    const isRunning = src.kind === "live" && src.team.isRunning;
     if (isRunning) this.scheduleSpinner();
     else this.stopSpinner();
 
     const id = sourceId(src);
-    const topic = src.kind === "live" ? src.room.topic : src.snapshot.topic;
-    const status = src.kind === "live" ? src.room.status : src.snapshot.status;
-    const round = src.kind === "live" ? src.room.currentRound : src.snapshot.rounds;
-    const maxRounds = src.kind === "live" ? src.room.maxRounds : src.snapshot.maxRounds;
-    const messages = src.kind === "live" ? src.room.messages : src.snapshot.messages;
+    const topic = src.kind === "live" ? src.team.topic : src.snapshot.topic;
+    const status = src.kind === "live" ? src.team.status : src.snapshot.status;
+    const round = src.kind === "live" ? src.team.currentRound : src.snapshot.rounds;
+    const maxRounds = src.kind === "live" ? src.team.maxRounds : src.snapshot.maxRounds;
+    const messages = src.kind === "live" ? src.team.messages : src.snapshot.messages;
 
     const statusBadge = isRunning
-      ? theme.fg("accent", `${spinnerGlyph()} ${roomStatusLabel("running", round, maxRounds)}`)
-      : theme.fg(status === "consensus" ? "success" : status === "error" ? "error" : "warning", roomStatusLabel(status, round, maxRounds));
+      ? theme.fg("accent", `${spinnerGlyph()} ${teamStatusLabel("running", round, maxRounds)}`)
+      : theme.fg(status === "consensus" ? "success" : status === "error" ? "error" : "warning", teamStatusLabel(status, round, maxRounds));
     const switcher = sourceCount > 1 ? theme.fg("dim", ` [${selectedIdx + 1}/${sourceCount}]`) : "";
-    const titleLine = `${theme.bold(theme.fg("toolTitle", "Room"))} ${theme.fg("text", topic)} ${theme.fg("dim", `(${id})`)} · ${statusBadge}${switcher}`;
+    const titleLine = `${theme.bold(theme.fg("toolTitle", "Team"))} ${theme.fg("text", topic)} ${theme.fg("dim", `(${id})`)} · ${statusBadge}${switcher}`;
 
     const participantsLine =
       src.kind === "live"
-        ? [...src.room.members.values()]
+        ? [...src.team.members.values()]
             .map((m) => {
               const dot = m.agent.isRunning ? theme.fg("accent", spinnerGlyph()) : theme.fg("dim", "○");
               const model = m.agent.model?.id ?? m.config.model?.id;
@@ -527,7 +527,7 @@ export class RoomOverlay implements Component {
         ? this.renderInputFooter(safeWidth)
         : this.flash
           ? theme.fg("accent", this.flash)
-          : theme.fg("dim", `Room ${topic} (${id}) · ${isRunning ? "m msg · " : ""}Esc close`);
+          : theme.fg("dim", `Team ${topic} (${id}) · ${isRunning ? "m msg · " : ""}Esc close`);
       if (overlayMaxRows === 1) {
         return [truncateToWidth(footerLine, safeWidth, "…")];
       }

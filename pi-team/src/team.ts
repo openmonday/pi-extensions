@@ -1,21 +1,21 @@
 /**
- * room.ts — multi-subagent discussion room with turn-boundary auto-wake,
+ * team.ts — multi-agent collaboration team with turn-boundary auto-wake,
  * version-bound approval tracking, generation isolation, and convergence guardrails.
  */
 
 import type { Model } from "@earendil-works/pi-ai";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { Agent, type BackgroundReason, type SessionFactory, type ToolTraceEntry } from "#src/agent";
 import type { ThinkingLevel } from "#src/model";
-import { type BackgroundReason, type SessionFactory, Subagent, type ToolTraceEntry } from "#src/subagent";
 
-export const ROOM_VERDICTS = ["propose", "comment", "request_changes", "approve", "consensus", "escalate"] as const;
-export type RoomVerdict = (typeof ROOM_VERDICTS)[number];
-const VERDICT_SET = new Set<string>(ROOM_VERDICTS);
+export const TEAM_VERDICTS = ["propose", "comment", "request_changes", "approve", "consensus", "escalate"] as const;
+export type TeamVerdict = (typeof TEAM_VERDICTS)[number];
+const VERDICT_SET = new Set<string>(TEAM_VERDICTS);
 
-export type RoomStatus = "running" | "consensus" | "max_rounds" | "escalated" | "completed" | "aborted" | "error";
+export type TeamStatus = "running" | "consensus" | "max_rounds" | "escalated" | "completed" | "aborted" | "error";
 
-export interface RoomParticipantConfig {
+export interface TeamParticipantConfig {
   name: string;
   role: string;
   mode?: string;
@@ -26,12 +26,12 @@ export interface RoomParticipantConfig {
   allowedTools?: readonly string[];
 }
 
-export interface RoomMessage {
+export interface TeamMessage {
   seq: number;
   round: number;
   from: string;
   to: string;
-  verdict: RoomVerdict;
+  verdict: TeamVerdict;
   summary: string;
   content: string;
   model?: string;
@@ -40,9 +40,9 @@ export interface RoomMessage {
   durationMs: number;
 }
 
-export interface RoomMemberState {
-  readonly config: RoomParticipantConfig;
-  readonly agent: Subagent;
+export interface TeamMemberState {
+  readonly config: TeamParticipantConfig;
+  readonly agent: Agent;
   /** Highest board seq confirmed incorporated into this member's conversation. */
   confirmedSeq: number;
   /** Highest board seq currently reserved/in-flight for this member's active run. */
@@ -61,10 +61,10 @@ export interface RoomMemberState {
   /** Number of substantive posts made by this member. */
   posts: number;
   /** Latest non-comment verdict from this member. */
-  lastVerdict?: RoomVerdict;
+  lastVerdict?: TeamVerdict;
   /** Proposal seq this member actually reviewed and approved (0 = none/invalidated). */
   approvedProposalSeq: number;
-  /** Whether the member's session was created and accepted its initial room brief. */
+  /** Whether the member's session was created and accepted its initial team brief. */
   initialized: boolean;
   /** Whether the member already posted during its current run. */
   postedInCurrentRun: boolean;
@@ -83,28 +83,28 @@ export interface RoomMemberState {
   turnStartedAt: number;
   /** Cumulative tool uses at turn start for per-post delta tracking. */
   turnStartTools: number;
-  /** Active room generation for this member's current run. */
+  /** Active team generation for this member's current run. */
   activeGeneration: number;
 }
 
-export interface RoomInit {
+export interface TeamInit {
   id: string;
   topic: string;
   prompt: string;
-  participants: RoomParticipantConfig[];
+  participants: TeamParticipantConfig[];
   maxRounds: number;
   background: boolean;
   createSession: SessionFactory;
 }
 
-export interface RoomArchiveSnapshot {
-  roomId: string;
+export interface TeamArchiveSnapshot {
+  teamId: string;
   topic: string;
-  status: RoomStatus;
+  status: TeamStatus;
   rounds: number;
   maxRounds: number;
   participants: Array<{ name: string; role: string; mode?: string; model?: string; thinking?: string }>;
-  messages: RoomMessage[];
+  messages: TeamMessage[];
   conclusion: string;
   startedAt: number;
   completedAt: number;
@@ -121,12 +121,12 @@ function summarizeOneLine(text: string, max = 120): string {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 
-function normalizeVerdict(raw: unknown): RoomVerdict {
-  if (typeof raw === "string" && VERDICT_SET.has(raw)) return raw as RoomVerdict;
+function normalizeVerdict(raw: unknown): TeamVerdict {
+  if (typeof raw === "string" && VERDICT_SET.has(raw)) return raw as TeamVerdict;
   return "comment";
 }
 
-function buildParticipantRoster(participants: readonly RoomParticipantConfig[]): string {
+function buildParticipantRoster(participants: readonly TeamParticipantConfig[]): string {
   return participants
     .map((p) => {
       const meta = [p.mode ? `mode:${p.mode}` : "", p.model?.id ?? "", p.thinking ?? ""].filter(Boolean).join(" · ");
@@ -135,27 +135,27 @@ function buildParticipantRoster(participants: readonly RoomParticipantConfig[]):
     .join("\n");
 }
 
-function formatBoardEntry(msg: RoomMessage): string {
+function formatBoardEntry(msg: TeamMessage): string {
   const meta = [msg.model, msg.verdict].filter(Boolean).join(" · ");
   return `[#${msg.seq} R${msg.round}] ${msg.from} → ${msg.to} (${meta}):\n${msg.content}`;
 }
 
-export class SubagentRoom {
+export class AgentTeam {
   readonly id: string;
   readonly topic: string;
   readonly prompt: string;
   maxRounds: number;
   background: boolean;
   backgroundReason: BackgroundReason | undefined;
-  status: RoomStatus = "running";
+  status: TeamStatus = "running";
   error: string | undefined;
   startedAt = Date.now();
   completedAt: number | undefined;
   delivered = false;
   done: Promise<void> = Promise.resolve();
 
-  readonly messages: RoomMessage[] = [];
-  readonly members = new Map<string, RoomMemberState>();
+  readonly messages: TeamMessage[] = [];
+  readonly members = new Map<string, TeamMemberState>();
   readonly memberOrder: string[] = [];
 
   private nextSeq = 1;
@@ -168,12 +168,12 @@ export class SubagentRoom {
   private resolveDone: (() => void) | undefined;
   private abortRequested = false;
   private settling = false;
-  private pendingOutcome: Exclude<RoomStatus, "running"> | undefined;
+  private pendingOutcome: Exclude<TeamStatus, "running"> | undefined;
   private listeners = new Set<() => void>();
   private memberUnsubs: Array<() => void> = [];
   private ticker: ReturnType<typeof setInterval> | undefined;
 
-  constructor(private readonly init: RoomInit) {
+  constructor(private readonly init: TeamInit) {
     this.id = init.id;
     this.topic = init.topic;
     this.prompt = init.prompt;
@@ -186,8 +186,8 @@ export class SubagentRoom {
     }
 
     for (const participant of init.participants) {
-      const postTool = this.createPostRoomTool(participant.name);
-      const agent = new Subagent({
+      const postTool = this.createPostTeamTool(participant.name);
+      const agent = new Agent({
         id: `${this.id}:${participant.name}`,
         name: participant.name,
         description: `${participant.name} (${this.topic})`,
@@ -198,14 +198,14 @@ export class SubagentRoom {
         allowedTools: participant.allowedTools,
         customTools: [postTool],
         promptNote:
-          `You are "${participant.name}", a participant in a multi-agent technical discussion room. ` +
-          "Work autonomously, inspect files/tools as needed, and communicate with other participants using the `post_room` tool.",
+          `You are "${participant.name}", a participant in a multi-agent collaboration team. ` +
+          "Work autonomously, inspect files and use available tools as needed (including editing, testing, auditing, or debugging), and coordinate with other participants using the `post_team` tool.",
         skipInheritedWrap: true,
         background: false,
         createSession: init.createSession,
       });
       agent.status = "completed";
-      const member: RoomMemberState = {
+      const member: TeamMemberState = {
         config: participant,
         agent,
         confirmedSeq: 0,
@@ -230,7 +230,7 @@ export class SubagentRoom {
       this.memberUnsubs.push(agent.onChange(() => this.changed()));
       this.memberUnsubs.push(
         agent.onUserMessage((msgText) => {
-          // Match ONLY the opening `<room-update ...>` envelope tag with the unique per-delivery ID,
+          // Match ONLY the opening `<team-update ...>` envelope tag with the unique per-delivery ID,
           // so user message prose can never forge confirmation.
           const trimmed = msgText.trimStart();
           for (const item of member.inFlightSteers) {
@@ -271,7 +271,7 @@ export class SubagentRoom {
     return total;
   }
 
-  get activeMembers(): RoomMemberState[] {
+  get activeMembers(): TeamMemberState[] {
     return [...this.members.values()].filter((m) => m.busy && m.activeGeneration === this.generation);
   }
 
@@ -428,7 +428,7 @@ export class SubagentRoom {
    * Advance `confirmedSeq` only across contiguous confirmed steer ranges so a failed earlier
    * steer followed by a later successful steer can never skip the failed message.
    */
-  private advanceContiguousConfirmed(member: RoomMemberState): void {
+  private advanceContiguousConfirmed(member: TeamMemberState): void {
     for (const item of member.inFlightSteers) {
       if (item.runToken !== member.runToken) continue;
       if (item.failed || !item.confirmed) break;
@@ -446,7 +446,7 @@ export class SubagentRoom {
    * chain settles) from the first uncovered failed range (never duplicating earlier still-queued
    * successful steers and never skipping a failed earlier range).
    */
-  private enqueueSteer(recipient: RoomMemberState, targetSeq: number, gen: number): void {
+  private enqueueSteer(recipient: TeamMemberState, targetSeq: number, gen: number): void {
     const runToken = recipient.runToken;
     recipient.steerChain = recipient.steerChain.then(async () => {
       if (
@@ -478,7 +478,7 @@ export class SubagentRoom {
       if (targetSeq <= startSeq) return;
 
       const deliveryId = `${this.id}-${runToken}-${this.nextDeliveryId++}`;
-      const envelopePrefix = `<room-update delivery="${deliveryId}"`;
+      const envelopePrefix = `<team-update delivery="${deliveryId}"`;
       const update = this.buildRangeUpdate(recipient, startSeq, targetSeq, deliveryId);
       const tracking = {
         runToken,
@@ -507,7 +507,7 @@ export class SubagentRoom {
     });
   }
 
-  private recomputeReservedSeq(member: RoomMemberState): void {
+  private recomputeReservedSeq(member: TeamMemberState): void {
     let maxSeq = member.confirmedSeq;
     for (const item of member.inFlightSteers) {
       if (item.runToken === member.runToken && !item.failed) {
@@ -517,8 +517,8 @@ export class SubagentRoom {
     member.reservedSeq = maxSeq;
   }
 
-  private recordExternalMessage(from: "user" | "lead", target: string, content: string): RoomMessage {
-    const msg: RoomMessage = {
+  private recordExternalMessage(from: "user" | "lead", target: string, content: string): TeamMessage {
+    const msg: TeamMessage = {
       seq: this.nextSeq++,
       round: Math.max(1, this.round),
       from,
@@ -542,32 +542,32 @@ export class SubagentRoom {
     }
   }
 
-  private createPostRoomTool(senderName: string) {
+  private createPostTeamTool(senderName: string) {
     const others = this.memberOrder.filter((n) => n !== senderName);
     return defineTool({
-      name: "post_room",
-      label: "Post Room",
+      name: "post_team",
+      label: "Post Team",
       description:
-        `Post a message to the shared discussion room as "${senderName}". ` +
+        `Post an update to the shared team board as "${senderName}". ` +
         `Address a specific peer (${others.join(", ") || "peer"}), "all" to address every peer, or "lead" to escalate a blocking decision to the main agent. ` +
-        'Set verdict to signal state: "propose" (initial or revised proposal), "request_changes" (needs fixes), ' +
-        '"approve" (agree with the current proposal), "consensus" (final consolidated solution after peers approve), ' +
+        'Set verdict to signal state: "propose" (initial or revised work/proposal), "request_changes" (needs fixes), ' +
+        '"approve" (verified and agree with the current state), "consensus" (final consolidated outcome after peers approve), ' +
         '"escalate" (needs user/lead decision), or "comment". Post once per turn, then end your turn.',
       parameters: Type.Object({
         to: Type.String({
           description: `Recipient name (${others.join(", ")}), "all", or "lead".`,
         }),
         message: Type.String({
-          description: "Your proposal, review feedback, revision, or final consolidated solution.",
+          description: "Your implementation update, proposal, audit/review feedback, revision, or final consolidated outcome.",
         }),
         verdict: Type.Optional(
           Type.String({
-            description: `Optional verdict: ${ROOM_VERDICTS.join(" | ")}.`,
+            description: `Optional verdict: ${TEAM_VERDICTS.join(" | ")}.`,
           }),
         ),
         summary: Type.Optional(
           Type.String({
-            description: "Optional one-line summary shown in the discussion timeline.",
+            description: "Optional one-line summary shown in the team timeline.",
           }),
         ),
       }),
@@ -595,7 +595,7 @@ export class SubagentRoom {
         content: [
           {
             type: "text" as const,
-            text: `Room ${this.id} has already concluded (${this.pendingOutcome ?? this.status}). Wrap up without posting further.`,
+            text: `Team ${this.id} has already concluded (${this.pendingOutcome ?? this.status}). Wrap up without posting further.`,
           },
         ],
         details: {},
@@ -649,7 +649,7 @@ export class SubagentRoom {
 
     this.round += 1;
     const now = Date.now();
-    const msg: RoomMessage = {
+    const msg: TeamMessage = {
       seq: this.nextSeq++,
       round: this.round,
       from: senderName,
@@ -802,7 +802,7 @@ export class SubagentRoom {
    * - All other reviewers have already approved the latest proposal (and no invalidation followed), OR
    * - Every non-sender peer has already approved the latest proposal and the sender is the final reviewer signing off.
    */
-  private canDeclareConsensus(senderName: string, sender: RoomMemberState): boolean {
+  private canDeclareConsensus(senderName: string, sender: TeamMemberState): boolean {
     if (this.latestProposalSeq <= 0 || this.latestProposalSeq < this.latestInvalidationSeq) return false;
     if (sender.confirmedSeq < this.latestInvalidationSeq) return false;
 
@@ -838,21 +838,21 @@ export class SubagentRoom {
     return reviewers.every((r) => r.approvedProposalSeq === this.latestProposalSeq);
   }
 
-  private messagesInRange(member: RoomMemberState, afterSeq: number, upToSeq: number): RoomMessage[] {
+  private messagesInRange(member: TeamMemberState, afterSeq: number, upToSeq: number): TeamMessage[] {
     return this.messages.filter(
       (m) => m.seq > afterSeq && m.seq <= upToSeq && m.from !== member.config.name,
     );
   }
 
-  private buildInitialPrompt(member: RoomMemberState, upToSeq: number): string {
+  private buildInitialPrompt(member: TeamMemberState, upToSeq: number): string {
     const others = this.memberOrder.filter((n) => n !== member.config.name);
     const defaultPeer = others[0] ?? "all";
     const isStarter = this.messages.length === 0;
     const unread = this.messagesInRange(member, member.confirmedSeq, upToSeq);
 
     const lines = [
-      "<subagent_room_instructions>",
-      `Room ID: ${this.id}`,
+      "<team_instructions>",
+      `Team ID: ${this.id}`,
       `Topic: ${this.topic}`,
       `You are: ${member.config.name}`,
       `Your role: ${member.config.role}`,
@@ -862,50 +862,50 @@ export class SubagentRoom {
       buildParticipantRoster(this.init.participants),
       "",
       "Protocol:",
-      `- Inspect files or run available tools as needed to verify facts before speaking.`,
-      `- Use \`post_room\` once per turn to post your contribution to the shared board (e.g. to: "${defaultPeer}" or "all").`,
-      `- When proposing or revising a solution, use verdict: "propose".`,
-      `- When reviewing: if you find concrete flaws, gaps, or better alternatives, use verdict: "request_changes" with specific actionable points; if the solution is solid and ready, use verdict: "approve".`,
-      `- If all concerns are resolved and peers have approved, you may post the final agreed solution with verdict: "consensus".`,
+      `- Inspect files or run available tools as needed to verify facts, edit code, or run checks before posting.`,
+      `- Use \`post_team\` once per turn to post your contribution to the shared board (e.g. to: "${defaultPeer}" or "all").`,
+      `- When proposing or revising work/solutions, use verdict: "propose".`,
+      `- When reviewing/auditing: if you find concrete flaws, bugs, gaps, or better alternatives, use verdict: "request_changes" with specific actionable points; if the work is solid and verified, use verdict: "approve".`,
+      `- If all concerns are resolved and peers have approved, you may post the final agreed outcome with verdict: "consensus".`,
       `- If a blocking product/requirement ambiguity requires the user or main agent to decide, post to: "lead" with verdict: "escalate".`,
-      `- After calling \`post_room\`, end your turn promptly so your peer can respond without delay.`,
-      "</subagent_room_instructions>",
+      `- After calling \`post_team\`, end your turn promptly so your peer can respond without delay.`,
+      "</team_instructions>",
       "",
-      "## Problem Brief",
+      "## Task Brief",
       this.prompt,
     ];
 
     if (unread.length > 0) {
-      lines.push("", "## Discussion So Far", unread.map(formatBoardEntry).join("\n\n"));
+      lines.push("", "## Board So Far", unread.map(formatBoardEntry).join("\n\n"));
       lines.push(
         "",
-        `Review the latest post(s) above and respond via \`post_room\` (${Math.max(0, this.maxRounds - this.round)} posts remaining).`,
+        `Review the latest post(s) above and respond via \`post_team\` (${Math.max(0, this.maxRounds - this.round)} posts remaining).`,
       );
     } else if (isStarter) {
       lines.push(
         "",
-        `You are starting the discussion. Investigate as needed and post your initial proposal via \`post_room\` to "${defaultPeer}" with verdict: "propose".`,
+        `You are starting the team session. Investigate/work as needed and post your initial update via \`post_team\` to "${defaultPeer}" with verdict: "propose".`,
       );
     }
 
     return lines.join("\n");
   }
 
-  private buildRangeUpdate(member: RoomMemberState, afterSeq: number, upToSeq: number, deliveryId?: string): string {
+  private buildRangeUpdate(member: TeamMemberState, afterSeq: number, upToSeq: number, deliveryId?: string): string {
     const unread = this.messagesInRange(member, afterSeq, upToSeq);
     const remaining = Math.max(0, this.maxRounds - this.round);
     const body = unread.length > 0 ? unread.map(formatBoardEntry).join("\n\n") : "(no new posts)";
     const deliveryAttr = deliveryId ? ` delivery="${deliveryId}"` : "";
     return [
-      `<room-update${deliveryAttr} round="${this.round}/${this.maxRounds}" remaining="${remaining}" upto="${upToSeq}">`,
+      `<team-update${deliveryAttr} round="${this.round}/${this.maxRounds}" remaining="${remaining}" upto="${upToSeq}">`,
       body,
-      "</room-update>",
+      "</team-update>",
       "",
-      `Respond via \`post_room\` (use verdict: "approve" or "consensus" once aligned, "request_changes" if issues remain, or to: "lead" with verdict: "escalate" if blocked).`,
+      `Respond via \`post_team\` (use verdict: "approve" or "consensus" once aligned, "request_changes" if issues remain, or to: "lead" with verdict: "escalate" if blocked).`,
     ].join("\n");
   }
 
-  private wakeMember(member: RoomMemberState, gen: number): void {
+  private wakeMember(member: TeamMemberState, gen: number): void {
     if (!this.isRunning || this.pendingOutcome || gen !== this.generation) return;
     if (member.busy || member.agent.isRunning) {
       member.pendingWake = true;
@@ -954,7 +954,7 @@ export class SubagentRoom {
   }
 
   private onMemberRunEnded(
-    member: RoomMemberState,
+    member: TeamMemberState,
     run: Promise<void>,
     gen: number,
     runToken: number,
@@ -967,7 +967,7 @@ export class SubagentRoom {
     // Drain any unconsumed SDK steering/follow-up messages queued during this run (for example,
     // a delayed steer that resolved just as the prompt exited) so the next recovery wake will
     // deliver the exact unread range cleanly once instead of duplicating it.
-    const hadLeftoverQueued = member.agent.removeRoomSteers(member.inFlightSteers.map((s) => s.envelopePrefix));
+    const hadLeftoverQueued = member.agent.removeTeamSteers(member.inFlightSteers.map((s) => s.envelopePrefix));
 
     this.advanceContiguousConfirmed(member);
     const confirmedFromSteers = member.confirmedSeq;
@@ -1098,7 +1098,7 @@ export class SubagentRoom {
     this.ticker = undefined;
   }
 
-  private finish(status: Exclude<RoomStatus, "running">, error?: string): void {
+  private finish(status: Exclude<TeamStatus, "running">, error?: string): void {
     if (this.settling || !this.isRunning) return;
     this.settling = true;
     this.status = status;
@@ -1138,8 +1138,8 @@ export class SubagentRoom {
     await Promise.allSettled([...this.members.values()].map((m) => m.agent.dispose()));
   }
 
-  /** Pick the authoritative conclusion message for the current room outcome and continuation epoch. */
-  getConclusionMessage(): RoomMessage | undefined {
+  /** Pick the authoritative conclusion message for the current team outcome and continuation epoch. */
+  getConclusionMessage(): TeamMessage | undefined {
     const peerMessages = this.messages.filter((m) => m.from !== "user" && m.from !== "lead");
     const epochMessages = peerMessages.filter((m) => m.seq >= this.epochStartSeq);
     // Never fall back to external user/lead guidance or an earlier epoch's conclusion when
@@ -1149,7 +1149,7 @@ export class SubagentRoom {
     }
     const pool = epochMessages;
 
-    const findLast = (pred: (m: RoomMessage) => boolean) => [...pool].reverse().find(pred);
+    const findLast = (pred: (m: TeamMessage) => boolean) => [...pool].reverse().find(pred);
 
     if (this.status === "escalated") {
       return findLast((m) => m.verdict === "escalate" || m.to === "lead") ?? pool.at(-1);
@@ -1168,10 +1168,10 @@ export class SubagentRoom {
     return findLast((m) => m.verdict === "propose") ?? pool.at(-1);
   }
 
-  toArchiveSnapshot(): RoomArchiveSnapshot {
+  toArchiveSnapshot(): TeamArchiveSnapshot {
     const conclusion = this.getConclusionMessage()?.content ?? "";
     return {
-      roomId: this.id,
+      teamId: this.id,
       topic: this.topic,
       status: this.status,
       rounds: this.round,

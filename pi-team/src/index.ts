@@ -1,37 +1,37 @@
 /**
- * pi-subagents — in-process subagents and multi-agent discussion rooms.
+ * pi-team — in-process agents and multi-agent collaboration teams.
  *
- * Tools: subagent, get_subagent_result, steer_subagent, discuss, get_room, steer_room.
- * Commands: /discuss, /room.
+ * Tools: agent, get_agent, steer_agent, team, get_team, steer_team.
+ * Commands: /team, /teams.
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getKeybindings, matchesKey, type TUI } from "@earendil-works/pi-tui";
 import { createChildSession } from "#src/child-session";
-import { progressLine, roomProgressLine } from "#src/format";
-import { SubagentManager } from "#src/manager";
+import { progressLine, teamProgressLine } from "#src/format";
+import { TeamManager } from "#src/manager";
 import { formatModePresetsGuideline, queryModePresets } from "#src/modes";
-import { CompletionNotifier, NOTIFICATION_TYPE, ROOM_NOTIFICATION_TYPE } from "#src/notifier";
-import type { RoomArchiveSnapshot } from "#src/room";
-import { RoomOverlay, type RoomSource } from "#src/room-overlay";
+import { CompletionNotifier, NOTIFICATION_TYPE, TEAM_NOTIFICATION_TYPE } from "#src/notifier";
+import type { TeamArchiveSnapshot } from "#src/team";
+import { TeamOverlay, type TeamSource } from "#src/team-overlay";
 import {
-  createDiscussTool,
-  createGetResultTool,
-  createGetRoomTool,
-  createSteerRoomTool,
-  createSteerTool,
-  createSubagentTool,
+  createAgentTool,
+  createGetAgentTool,
+  createGetTeamTool,
+  createSteerAgentTool,
+  createSteerTeamTool,
+  createTeamTool,
 } from "#src/tools";
 import {
   type NotificationDetails,
-  type RoomNotificationDetails,
-  renderRoomNotification,
-  renderSubagentNotification,
-  SubagentWidget,
+  renderAgentNotification,
+  renderTeamNotification,
+  type TeamNotificationDetails,
+  TeamWidget,
 } from "#src/ui";
 
-const WIDGET_KEY = "subagents";
-const ROOM_ENTRY_TYPE = "subagent-room";
+const WIDGET_KEY = "team";
+const TEAM_ENTRY_TYPE = "team-session";
 const STEER_CONFIRM_WINDOW_MS = 500;
 const STEER_POLL_MS = 10;
 
@@ -42,20 +42,20 @@ export default function (pi: ExtensionAPI) {
   let tui: TUI | undefined;
   let widgetMounted = false;
   let cancelPendingYield: (() => void) | undefined;
-  const archivedRooms = new Map<string, RoomArchiveSnapshot>();
+  const archivedTeams = new Map<string, TeamArchiveSnapshot>();
 
   const notifier = new CompletionNotifier((message, options) => pi.sendMessage<unknown>(message, options));
   const getModes = () => queryModePresets(pi.events);
 
   const visibleBackgroundAgents = () => manager.list().filter((a) => a.background && !a.delivered);
-  const visibleBackgroundRooms = () => manager.listRooms().filter((r) => r.background && !r.delivered);
+  const visibleBackgroundTeams = () => manager.listTeams().filter((t) => t.background && !t.delivered);
 
-  // Finished background agents/rooms stay visible until notified or explicitly fetched.
+  // Finished background agents/teams stay visible until notified or explicitly fetched.
   const refreshWidget = () => {
     if (!context) return;
     const agents = visibleBackgroundAgents();
-    const rooms = visibleBackgroundRooms();
-    if (!agents.length && !rooms.length) {
+    const teams = visibleBackgroundTeams();
+    if (!agents.length && !teams.length) {
       if (widgetMounted || tui) {
         widgetMounted = false;
         tui = undefined;
@@ -66,7 +66,7 @@ export default function (pi: ExtensionAPI) {
     if (context.mode !== "tui") {
       widgetMounted = true;
       tui = undefined;
-      context.ui.setWidget(WIDGET_KEY, [...rooms.map(roomProgressLine), ...agents.map(progressLine)]);
+      context.ui.setWidget(WIDGET_KEY, [...teams.map(teamProgressLine), ...agents.map(progressLine)]);
       return;
     }
     if (widgetMounted && tui) {
@@ -76,28 +76,28 @@ export default function (pi: ExtensionAPI) {
     widgetMounted = true;
     context.ui.setWidget(WIDGET_KEY, (screen, theme) => {
       tui = screen;
-      return new SubagentWidget(
+      return new TeamWidget(
         screen,
         theme,
         visibleBackgroundAgents,
         () => context?.isIdle() ?? false,
-        visibleBackgroundRooms,
+        visibleBackgroundTeams,
       );
     });
   };
 
-  const manager = new SubagentManager(
+  const manager = new TeamManager(
     refreshWidget,
     (agent) => notifier.onFinished(agent),
-    (room) => {
-      const snapshot = room.toArchiveSnapshot();
-      archivedRooms.set(room.id, snapshot);
+    (team) => {
+      const snapshot = team.toArchiveSnapshot();
+      archivedTeams.set(team.id, snapshot);
       try {
-        pi.appendEntry?.(ROOM_ENTRY_TYPE, snapshot);
+        pi.appendEntry?.(TEAM_ENTRY_TYPE, snapshot);
       } catch {
         // Persistence errors must never suppress completion notification.
       }
-      notifier.onRoomFinished(room);
+      notifier.onTeamFinished(team);
     },
   );
 
@@ -126,74 +126,77 @@ export default function (pi: ExtensionAPI) {
           : {}),
       });
 
-  pi.registerTool(createSubagentTool(manager, sessionFactory, getModes));
-  pi.registerTool(createGetResultTool(manager));
-  pi.registerTool(createSteerTool(manager));
-  pi.registerTool(createDiscussTool(manager, sessionFactory, getModes));
-  pi.registerTool(createGetRoomTool(manager));
-  pi.registerTool(createSteerRoomTool(manager));
+  pi.registerTool(createAgentTool(manager, sessionFactory, getModes));
+  pi.registerTool(createGetAgentTool(manager));
+  pi.registerTool(createSteerAgentTool(manager));
+  pi.registerTool(createTeamTool(manager, sessionFactory, getModes));
+  pi.registerTool(createGetTeamTool(manager));
+  pi.registerTool(createSteerTeamTool(manager));
 
-  pi.registerMessageRenderer<NotificationDetails>(NOTIFICATION_TYPE, renderSubagentNotification);
-  pi.registerMessageRenderer<RoomNotificationDetails>(ROOM_NOTIFICATION_TYPE, renderRoomNotification);
+  pi.registerMessageRenderer<NotificationDetails>(NOTIFICATION_TYPE, renderAgentNotification);
+  pi.registerMessageRenderer<TeamNotificationDetails>(TEAM_NOTIFICATION_TYPE, renderTeamNotification);
 
-  // Order: archived history first, then finished live rooms, then running live rooms last
-  // so default selection (last entry) opens the newest running room first.
-  const collectRoomSources = (): RoomSource[] => {
-    const liveRooms = manager.listRooms();
-    const liveIds = new Set(liveRooms.map((r) => r.id));
-    const sources: RoomSource[] = [];
-    for (const [id, snapshot] of archivedRooms) {
+  // Order: archived history first, then finished live teams, then running live teams last
+  // so default selection (last entry) opens the newest running team first.
+  const collectTeamSources = (): TeamSource[] => {
+    const liveTeams = manager.listTeams();
+    const liveIds = new Set(liveTeams.map((t) => t.id));
+    const sources: TeamSource[] = [];
+    for (const [id, snapshot] of archivedTeams) {
       if (!liveIds.has(id)) {
         sources.push({ kind: "archive", snapshot });
       }
     }
-    for (const room of liveRooms) {
-      if (!room.isRunning) sources.push({ kind: "live", room });
+    for (const team of liveTeams) {
+      if (!team.isRunning) sources.push({ kind: "live", team });
     }
-    for (const room of liveRooms) {
-      if (room.isRunning) sources.push({ kind: "live", room });
+    for (const team of liveTeams) {
+      if (team.isRunning) sources.push({ kind: "live", team });
     }
     return sources;
   };
 
-  // Slash command: `/discuss <topic>` kicks off a distilled multi-model discussion.
-  pi.registerCommand?.("discuss", {
-    description: "Distill a problem and run a multi-subagent discussion room",
+  const openTeamsOverlay = async (requestedId: string | undefined, ctx: ExtensionContext) => {
+    if (!ctx.hasUI || ctx.mode !== "tui") {
+      const teams = manager.listTeams();
+      ctx.ui.notify(teams.length ? teams.map(teamProgressLine).join("\n") : "No agent teams in this session.", "info");
+      return;
+    }
+    await ctx.ui.custom<void>(
+      (screen, theme, _kb, done) => new TeamOverlay(screen, theme, collectTeamSources, requestedId, () => done(undefined)),
+      {
+        overlay: true,
+        overlayOptions: { width: "90%", maxHeight: "85%", anchor: "center" },
+      },
+    );
+  };
+
+  // Slash command: `/team <task>` kicks off a multi-agent team; `/team` with no args opens the live viewer.
+  pi.registerCommand?.("team", {
+    description: "Run a multi-agent collaboration team (or watch live teams when called without arguments)",
     handler: async (args, ctx) => {
       const topic = args.trim();
       if (!topic) {
-        ctx.ui.notify("Usage: /discuss <problem or design question>", "warning");
+        await openTeamsOverlay(undefined, ctx);
         return;
       }
       const modes = getModes();
       const modeHint = formatModePresetsGuideline(modes);
       const instruction = [
-        `Distill the following problem with any necessary repo context, then call \`discuss\` with at least 2 participants (using distinct models/perspectives where available) so they iterate until consensus and return the agreed solution to me.`,
+        `Distill the following task with any necessary repo context, then call \`team\` with at least 2 participants (using distinct models/roles where available) so they collaborate, verify, and return the agreed outcome to me.`,
         ...(modeHint ? [modeHint] : []),
         "",
-        `Problem: ${topic}`,
+        `Task: ${topic}`,
       ].join("\n");
       pi.sendUserMessage(instruction, ctx.isIdle() ? undefined : { deliverAs: "followUp" });
     },
   });
 
-  // Slash command: `/room [id]` opens the live scrollable room viewer overlay.
-  pi.registerCommand?.("room", {
-    description: "Watch live multi-agent discussion rooms and send in-room guidance",
+  // Slash command: `/teams [id]` opens the live scrollable team viewer overlay.
+  pi.registerCommand?.("teams", {
+    description: "Watch live multi-agent teams and send in-team guidance",
     handler: async (args, ctx) => {
-      if (!ctx.hasUI || ctx.mode !== "tui") {
-        const rooms = manager.listRooms();
-        ctx.ui.notify(rooms.length ? rooms.map(roomProgressLine).join("\n") : "No discussion rooms in this session.", "info");
-        return;
-      }
-      const requestedId = args.trim() || undefined;
-      await ctx.ui.custom<void>(
-        (screen, theme, _kb, done) => new RoomOverlay(screen, theme, collectRoomSources, requestedId, () => done(undefined)),
-        {
-          overlay: true,
-          overlayOptions: { width: "90%", maxHeight: "85%", anchor: "center" },
-        },
-      );
+      await openTeamsOverlay(args.trim() || undefined, ctx);
     },
   });
 
@@ -250,20 +253,20 @@ export default function (pi: ExtensionAPI) {
   };
 
   pi.on("input", (event, ctx) => {
-    // Allow direct `@member <msg>` or `@room <msg>` steering when a discussion room is active
+    // Allow direct `@member <msg>` or `@team <msg>` steering when a team is active
     // and no image attachments would be dropped.
-    const active = manager.activeRoom();
+    const active = manager.activeTeam();
     const hasImages = Array.isArray(event.images) && event.images.length > 0;
     if (active?.isAcceptingSteer && !hasImages && typeof event.text === "string") {
       const match = event.text.trim().match(/^@([\w-]+)\s+([\s\S]+)$/);
       if (match) {
         const [, handle, body] = match;
         const normalized = handle!.toLowerCase();
-        const isBroadcast = normalized === "room" || normalized === "all";
+        const isBroadcast = normalized === "team" || normalized === "all";
         const memberTarget = isBroadcast ? "all" : active.members.has(handle!) ? handle! : undefined;
         if (memberTarget && active.steer("user", body!.trim(), memberTarget)) {
           ctx.ui?.notify?.(
-            `Sent to ${memberTarget === "all" ? "@room" : `@${memberTarget}`} in room ${active.id}.`,
+            `Sent to ${memberTarget === "all" ? "@team" : `@${memberTarget}`} in team ${active.id}.`,
             "info",
           );
           return { action: "handled" as const };
@@ -309,34 +312,34 @@ export default function (pi: ExtensionAPI) {
     widgetMounted = false;
     tui = undefined;
     unsubscribeInput?.();
-    archivedRooms.clear();
+    archivedTeams.clear();
 
-    // Hydrate previously archived rooms from session history so `/room` works across resume.
+    // Hydrate previously archived teams from session history so `/teams` works across resume.
     const entries = ctx.sessionManager?.getEntries?.() ?? [];
     for (const entry of entries) {
-      if (entry.type === "custom" && entry.customType === ROOM_ENTRY_TYPE && entry.data && typeof entry.data === "object") {
-        const snap = entry.data as RoomArchiveSnapshot;
-        if (typeof snap.roomId === "string") archivedRooms.set(snap.roomId, snap);
+      if (entry.type === "custom" && entry.customType === TEAM_ENTRY_TYPE && entry.data && typeof entry.data === "object") {
+        const snap = entry.data as TeamArchiveSnapshot;
+        if (typeof snap.teamId === "string") archivedTeams.set(snap.teamId, snap);
       }
     }
 
     if (!ctx.hasUI || ctx.mode !== "tui") return;
 
-    // Register `@room` and `@<member>` autocomplete when a discussion room is actively running.
+    // Register `@team` and `@<member>` autocomplete when a team is actively running.
     // Tag only items created by this provider so ordinary `@file` completions stay untouched,
     // and inherit from `base` via Object.create to preserve all prototype methods.
     const ownItems = new WeakSet<object>();
     ctx.ui.addAutocompleteProvider?.((base) => {
       const provider = Object.create(base) as typeof base;
       provider.getSuggestions = async (lines, cursorLine, cursorCol, options) => {
-        const active = manager.activeRoom();
+        const active = manager.activeTeam();
         if (active?.isAcceptingSteer && cursorLine === 0) {
           const prefix = (lines[0] ?? "").slice(0, cursorCol);
           const match = prefix.match(/^@([\w-]*)$/);
           if (match) {
             const query = match[1]!.toLowerCase();
             const items = [
-              { value: "@room ", label: "@room", description: `Broadcast to room ${active.id}` },
+              { value: "@team ", label: "@team", description: `Broadcast to team ${active.id}` },
               ...active.memberOrder.map((name) => {
                 const m = active.members.get(name)!;
                 const model = m.agent.model?.id ?? m.config.model?.id;
@@ -388,7 +391,7 @@ export default function (pi: ExtensionAPI) {
     unsubscribeInput?.();
     unsubscribeInput = undefined;
     await teardown();
-    archivedRooms.clear();
+    archivedTeams.clear();
     widgetMounted = false;
     tui = undefined;
     context = undefined;

@@ -1,13 +1,13 @@
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
+import type { SessionFactory } from "#src/agent";
 import { createChildSession } from "#src/child-session";
 import extension from "#src/index";
-import { SubagentManager } from "#src/manager";
+import { TeamManager } from "#src/manager";
 import { resolveModel } from "#src/model";
 import { CompletionNotifier } from "#src/notifier";
-import type { SessionFactory } from "#src/subagent";
-import { createGetResultTool, createSteerTool, createSubagentTool } from "#src/tools";
-import { renderSubagentNotification } from "#src/ui";
+import { createAgentTool, createGetAgentTool, createSteerAgentTool } from "#src/tools";
+import { renderAgentNotification } from "#src/ui";
 
 vi.mock("#src/child-session", { spy: true });
 
@@ -56,14 +56,14 @@ function setup(answer?: string) {
   const fake = fakeSession(answer);
   const factory: SessionFactory = vi.fn(async () => fake.session as unknown as AgentSession);
   const finished: string[] = [];
-  const manager = new SubagentManager(undefined, (a) => finished.push(a.id));
-  const tool = createSubagentTool(manager, () => factory);
+  const manager = new TeamManager(undefined, (a) => finished.push(a.id));
+  const tool = createAgentTool(manager, () => factory);
   const ctx = { model: { id: "parent" }, modelRegistry: { getAll: () => [], find: () => undefined } } as any;
   const call = (params: any, signal?: AbortSignal, onUpdate?: any) => tool.execute("t1", params, signal, onUpdate, ctx);
   return { fake, factory, manager, finished, call };
 }
 
-describe("subagent tool", () => {
+describe("agent tool", () => {
   it("rejects wildcards before launching a child", async () => {
     const { call, factory } = setup();
     const result = await call({ prompt: "p", description: "d", tools: ["mcp__docs__*"] });
@@ -91,7 +91,7 @@ describe("subagent tool", () => {
     const { fake, call, manager } = setup();
     const pending = call({ prompt: "p", description: "d" });
     await tick();
-    const prefix = '<room-update delivery="ours"';
+    const prefix = '<team-update delivery="ours"';
     const user = (content: string) => ({ role: "user", content });
     const steering = [user("first"), user(`${prefix}>`), user("last")];
     const follow = [user("later")];
@@ -103,7 +103,7 @@ describe("subagent tool", () => {
     };
     Object.assign(fake.session, { agent, getSteeringMessages: () => steering.map(m => m.content),
       clearQueue: () => { steering.length = follow.length = 0; } });
-    expect(manager.list()[0]!.removeRoomSteers([prefix])).toBe(true);
+    expect(manager.list()[0]!.removeTeamSteers([prefix])).toBe(true);
     expect(steering).toEqual([user("first"), user("last")]);
     expect(follow).toEqual([user("later")]);
     expect(agent.steeringMode).toBe("one-at-a-time");
@@ -170,17 +170,17 @@ describe("subagent tool", () => {
       text: expect.stringContaining("Invalid thinking level"),
     });
     expect((await call({ prompt: "p", description: "d", resume: "nope" })).content[0]).toMatchObject({
-      text: expect.stringContaining("No subagent"),
+      text: expect.stringContaining("No agent"),
     });
   });
 });
 
-describe("get_subagent_result / steer_subagent", () => {
+describe("get_agent / steer_agent", () => {
   it("is non-blocking by default and waits only when asked", async () => {
     const { fake, manager, call } = setup("result!");
     await call({ prompt: "p", description: "d", run_in_background: true });
     const id = manager.list()[0].id;
-    const get = createGetResultTool(manager);
+    const get = createGetAgentTool(manager);
 
     const status = await get.execute("t", { id }, undefined, undefined, {} as any);
     expect((status.content[0] as any).text).toContain("Still running");
@@ -188,7 +188,7 @@ describe("get_subagent_result / steer_subagent", () => {
     const timedOut = await get.execute("t", { id, wait: true, timeout_seconds: 0.01 }, undefined, undefined, {} as any);
     expect((timedOut.content[0] as any).text).toContain("Still running");
 
-    const steer = createSteerTool(manager);
+    const steer = createSteerAgentTool(manager);
     await tick();
     await steer.execute("t", { id, message: "hurry" }, undefined, undefined, {} as any);
     expect(fake.session.steer).toHaveBeenCalledWith("hurry");
@@ -252,19 +252,19 @@ describe("background lifecycle", () => {
       async start(description: string) {
         const fake = fakeSession();
         vi.mocked(createChildSession).mockResolvedValueOnce(fake.session as unknown as AgentSession);
-        const result = await tools.get("subagent").execute("t", { description, prompt: "p", run_in_background: true }, ctx.signal, undefined, ctx);
+        const result = await tools.get("agent").execute("t", { description, prompt: "p", run_in_background: true }, ctx.signal, undefined, ctx);
         return { ...fake, id: result.details.agentId };
       },
       startForeground(description: string, onUpdate?: any) {
         const fake = fakeSession("foreground answer");
         vi.mocked(createChildSession).mockResolvedValueOnce(fake.session as unknown as AgentSession);
         const pending = tools
-          .get("subagent")
+          .get("agent")
           .execute("t", { description, prompt: "p" }, ctx.signal, onUpdate, ctx);
         return { ...fake, pending };
       },
       get: (id: string, extra: Record<string, unknown> = {}, onUpdate?: any) =>
-        tools.get("get_subagent_result").execute("g", { id, ...extra }, ctx.signal, onUpdate, ctx),
+        tools.get("get_agent").execute("g", { id, ...extra }, ctx.signal, onUpdate, ctx),
     };
   }
 
@@ -464,7 +464,7 @@ describe("notification renderer", () => {
     const idTheme = { fg: (_c: string, t: string) => t, bg: (_c: string, t: string) => t, bold: (t: string) => t } as any;
     const msg = {
       role: "custom" as const,
-      customType: "subagent-notification",
+      customType: "agent-notification",
       content: "done",
       display: true,
       timestamp: 0,
@@ -482,15 +482,15 @@ describe("notification renderer", () => {
         resultPreview: "Line one\nLine two",
       },
     };
-    const collapsed = renderSubagentNotification(
+    const collapsed = renderAgentNotification(
       msg,
       { expanded: false, outputPad: 1, keyText: () => "ctrl+o", keyHint: () => "ctrl+o" },
       idTheme,
     )!.render(100);
-    expect(collapsed[0]).toBe(" ✓ Subagent audit api · gemini-4-hydrogen · high · abc12345");
+    expect(collapsed[0]).toBe(" ✓ Agent audit api · gemini-4-hydrogen · high · abc12345");
     expect(collapsed[1]).toBe(" └ Done · 3 tool uses · 12s · ctrl+o to expand");
 
-    const expanded = renderSubagentNotification(
+    const expanded = renderAgentNotification(
       msg,
       { expanded: true, outputPad: 1, keyText: () => "ctrl+o", keyHint: () => "ctrl+o" },
       idTheme,

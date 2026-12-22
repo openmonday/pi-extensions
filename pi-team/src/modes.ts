@@ -1,7 +1,7 @@
 /**
  * modes.ts — optional discovery of mode presets via Pi's generic `pi.events` bus.
  *
- * When a mode provider listens on `"modes:list"`, subagents and discussion
+ * When a mode provider listens on `"modes:list"`, agents and team
  * participants can reference configured presets by name without any hard
  * dependency on another extension.
  */
@@ -47,7 +47,7 @@ export function queryModePresets(events?: ModeEventBus): Map<string, ModePreset>
       }
     });
   } catch {
-    // A faulty third-party listener must never break subagents.
+    // A faulty third-party listener must never break agents.
   }
   return result;
 }
@@ -60,5 +60,5 @@ export function formatModePresetsGuideline(presets: ReadonlyMap<string, ModePres
     const meta = [p.model, p.thinkingLevel, p.tools ? `${p.tools.length} tools` : "native tools"].filter(Boolean).join(", ");
     items.push(`${name}${meta ? ` (${meta})` : ""}`);
   }
-  return `Available presets for subagent / discuss \`mode\`: ${items.join("; ")}.`;
+  return `Available presets for agent / team \`mode\`: ${items.join("; ")}.`;
 }

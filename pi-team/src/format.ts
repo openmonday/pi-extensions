@@ -1,9 +1,9 @@
 /**
- * format.ts — text and structured progress for subagents and discussion rooms.
+ * format.ts — text and structured progress for agents and multi-agent teams.
  */
 
-import type { RoomStatus, RoomVerdict, SubagentRoom } from "#src/room";
-import type { BackgroundReason, Subagent } from "#src/subagent";
+import type { Agent, BackgroundReason } from "#src/agent";
+import type { AgentTeam, TeamStatus, TeamVerdict } from "#src/team";
 
 export function formatDuration(ms: number): string {
   const clamped = Math.max(0, Number.isFinite(ms) ? ms : 0);
@@ -31,7 +31,7 @@ export function formatModelMeta(model?: string, thinking?: string): string {
   return [model, thinking].filter(Boolean).join(" · ");
 }
 
-export function statsLine(agent: Subagent): string {
+export function statsLine(agent: Agent): string {
   const end = agent.completedAt ?? Date.now();
   const meta = formatModelMeta(agent.model?.id, agent.thinkingLevel);
   return `${agent.toolUses} tool uses · ${formatDuration(end - agent.startedAt)}${meta ? ` · ${meta}` : ""}`;
@@ -43,8 +43,8 @@ export interface FormatReportOptions {
 }
 
 /** The full report handed to the parent model for a finished or running agent. */
-export function formatReport(agent: Subagent, opts?: FormatReportOptions): string {
-  const head = `Subagent ${agent.id} (${agent.description}) — ${agent.status}, ${statsLine(agent)}`;
+export function formatReport(agent: Agent, opts?: FormatReportOptions): string {
+  const head = `Agent ${agent.id} (${agent.description}) — ${agent.status}, ${statsLine(agent)}`;
   if (agent.isRunning) {
     const lines = [head];
     if (opts?.yieldedForUser) {
@@ -73,7 +73,7 @@ export function formatReport(agent: Subagent, opts?: FormatReportOptions): strin
     if (opts?.yieldedForUser) {
       lines.push(
         "It continues running in the background and you will be notified automatically when it finishes. " +
-          "Use get_subagent_result (without wait) to inspect its status, or steer_subagent to redirect it.",
+          "Use get_agent (without wait) to inspect its status, or steer_agent to redirect it.",
       );
     }
     return lines.join("\n");
@@ -81,7 +81,7 @@ export function formatReport(agent: Subagent, opts?: FormatReportOptions): strin
   const parts = [head];
   if (agent.error) parts.push(`Error: ${agent.error}`);
   parts.push(agent.result || "(no output)");
-  parts.push(`To continue this agent, call subagent with resume: "${agent.id}".`);
+  parts.push(`To continue this agent, call agent with resume: "${agent.id}".`);
   return parts.join("\n\n");
 }
 
@@ -92,7 +92,7 @@ export interface AgentToolTrace {
   durationMs?: number;
 }
 
-/** Structured progress for self-shell subagent tool renderers. */
+/** Structured progress for self-shell agent tool renderers. */
 export interface AgentDetails {
   line: string;
   agentId: string;
@@ -107,14 +107,14 @@ export interface AgentDetails {
   activityDurationMs?: number;
   recentTools?: AgentToolTrace[];
   backgroundReason?: BackgroundReason;
-  /** Pure final assistant reply from the subagent (without the parent-facing report wrapper). */
+  /** Pure final assistant reply from the agent (without the parent-facing report wrapper). */
   result?: string;
   error?: string;
 }
 
 const MAX_DETAILS_RESULT_CHARS = 16_000;
 
-export function agentDetails(agent: Subagent, launchedInBackground = false): AgentDetails {
+export function agentDetails(agent: Agent, launchedInBackground = false): AgentDetails {
   const now = Date.now();
   const status =
     launchedInBackground && agent.isRunning ? "background" : agent.status === "aborted" ? "stopped" : agent.status;
@@ -169,7 +169,7 @@ export function summaryLine(d: AgentDetails): string {
 }
 
 /** One compact plain-text progress line for non-TUI modes / fallback. */
-export function progressLine(agent: Subagent): string {
+export function progressLine(agent: Agent): string {
   const icon = { running: "⋯", completed: "✓", aborted: "■", error: "✗" }[agent.status];
   const label = {
     running: formatActivity(agent.activity, agent.activityTarget),
@@ -180,9 +180,9 @@ export function progressLine(agent: Subagent): string {
   return `${icon} ${agent.description} [${agent.id}]${label ? ` · ${label}` : ""} · ${statsLine(agent)}`;
 }
 
-// ── Discussion room formatting ───────────────────────────────────────────────
+// ── Multi-agent team formatting ──────────────────────────────────────────────
 
-export interface RoomParticipantDetails {
+export interface TeamParticipantDetails {
   name: string;
   mode?: string;
   model?: string;
@@ -193,12 +193,12 @@ export interface RoomParticipantDetails {
   toolUses: number;
 }
 
-export interface RoomTurnSummary {
+export interface TeamTurnSummary {
   seq: number;
   round: number;
   from: string;
   to: string;
-  verdict: RoomVerdict;
+  verdict: TeamVerdict;
   summary: string;
   content?: string;
   model?: string;
@@ -206,26 +206,26 @@ export interface RoomTurnSummary {
   durationMs: number;
 }
 
-export interface RoomMessageDetails {
-  kind: "room_message";
-  roomId: string;
+export interface TeamMessageDetails {
+  kind: "team_message";
+  teamId: string;
   topic: string;
   seq: number;
   found: boolean;
 }
 
-export interface RoomDetails {
-  kind: "room";
+export interface TeamDetails {
+  kind: "team";
   line: string;
-  roomId: string;
+  teamId: string;
   topic: string;
-  status: RoomStatus | "background" | "stopped";
+  status: TeamStatus | "background" | "stopped";
   round: number;
   maxRounds: number;
   toolUses: number;
   durationMs: number;
-  participants: RoomParticipantDetails[];
-  turns: RoomTurnSummary[];
+  participants: TeamParticipantDetails[];
+  turns: TeamTurnSummary[];
   activeMember?: string;
   activeTool?: string;
   activeTarget?: string;
@@ -234,7 +234,7 @@ export interface RoomDetails {
   error?: string;
 }
 
-export function roomStatusLabel(status: RoomDetails["status"], rounds: number, maxRounds: number): string {
+export function teamStatusLabel(status: TeamDetails["status"], rounds: number, maxRounds: number): string {
   switch (status) {
     case "running":
       return `Round ${rounds}/${maxRounds}`;
@@ -256,24 +256,24 @@ export function roomStatusLabel(status: RoomDetails["status"], rounds: number, m
   }
 }
 
-export function roomDetails(room: SubagentRoom, launchedInBackground = false): RoomDetails {
+export function teamDetails(team: AgentTeam, launchedInBackground = false): TeamDetails {
   const now = Date.now();
-  const status: RoomDetails["status"] =
-    launchedInBackground && room.isRunning ? "background" : room.status === "aborted" ? "stopped" : room.status;
-  const active = room.activeActivity;
-  const conclusion = !room.isRunning ? room.getConclusionMessage()?.content.slice(0, MAX_DETAILS_RESULT_CHARS) : undefined;
+  const status: TeamDetails["status"] =
+    launchedInBackground && team.isRunning ? "background" : team.status === "aborted" ? "stopped" : team.status;
+  const active = team.activeActivity;
+  const conclusion = !team.isRunning ? team.getConclusionMessage()?.content.slice(0, MAX_DETAILS_RESULT_CHARS) : undefined;
 
   return {
-    kind: "room",
-    line: roomProgressLine(room),
-    roomId: room.id,
-    topic: room.topic,
+    kind: "team",
+    line: teamProgressLine(team),
+    teamId: team.id,
+    topic: team.topic,
     status,
-    round: room.currentRound,
-    maxRounds: room.maxRounds,
-    toolUses: room.totalToolUses,
-    durationMs: (room.completedAt ?? now) - room.startedAt,
-    participants: [...room.members.values()].map((m) => ({
+    round: team.currentRound,
+    maxRounds: team.maxRounds,
+    toolUses: team.totalToolUses,
+    durationMs: (team.completedAt ?? now) - team.startedAt,
+    participants: [...team.members.values()].map((m) => ({
       name: m.config.name,
       ...(m.config.mode ? { mode: m.config.mode } : {}),
       ...(m.agent.model?.id ? { model: m.agent.model.id } : m.config.model?.id ? { model: m.config.model.id } : {}),
@@ -283,7 +283,7 @@ export function roomDetails(room: SubagentRoom, launchedInBackground = false): R
       ...(m.agent.activityTarget ? { activityTarget: m.agent.activityTarget } : {}),
       toolUses: m.agent.totalToolUses,
     })),
-    turns: room.messages.map((m) => ({
+    turns: team.messages.map((m) => ({
       seq: m.seq,
       round: m.round,
       from: m.from,
@@ -296,117 +296,117 @@ export function roomDetails(room: SubagentRoom, launchedInBackground = false): R
       durationMs: m.durationMs,
     })),
     ...(active ? { activeMember: active.member, activeTool: active.tool, activeTarget: active.target } : {}),
-    ...(status === "background" && room.backgroundReason ? { backgroundReason: room.backgroundReason } : {}),
+    ...(status === "background" && team.backgroundReason ? { backgroundReason: team.backgroundReason } : {}),
     ...(conclusion ? { conclusion } : {}),
-    ...(room.error ? { error: room.error } : {}),
+    ...(team.error ? { error: team.error } : {}),
   };
 }
 
-export function roomProgressLine(room: SubagentRoom): string {
+export function teamProgressLine(team: AgentTeam): string {
   const icon =
-    room.status === "running"
+    team.status === "running"
       ? "⋯"
-      : room.status === "aborted"
+      : team.status === "aborted"
         ? "■"
-        : room.status === "error"
+        : team.status === "error"
           ? "✗"
           : "✓";
-  const active = room.activeActivity;
+  const active = team.activeActivity;
   const activeText = active
     ? `${active.member}${active.tool ? ` (${formatActivity(active.tool, active.target)})` : " thinking"}`
-    : roomStatusLabel(room.status === "aborted" ? "stopped" : room.status, room.currentRound, room.maxRounds);
-  const elapsed = formatDuration((room.completedAt ?? Date.now()) - room.startedAt);
-  return `${icon} [Room] ${room.topic} [${room.id}] · R${room.currentRound}/${room.maxRounds} · ${activeText} · ${room.totalToolUses} tools · ${elapsed}`;
+    : teamStatusLabel(team.status === "aborted" ? "stopped" : team.status, team.currentRound, team.maxRounds);
+  const elapsed = formatDuration((team.completedAt ?? Date.now()) - team.startedAt);
+  return `${icon} [Team] ${team.topic} [${team.id}] · R${team.currentRound}/${team.maxRounds} · ${activeText} · ${team.totalToolUses} tools · ${elapsed}`;
 }
 
-export function roomSummaryLine(d: RoomDetails): string {
+export function teamSummaryLine(d: TeamDetails): string {
   const stats = `${d.toolUses} tool use${d.toolUses === 1 ? "" : "s"} · ${formatDuration(d.durationMs)}`;
   if (d.status === "background") {
     if (d.backgroundReason === "user_message") {
-      return `Moved to background · R${d.round}/${d.maxRounds} · ${stats} · ${d.roomId}`;
+      return `Moved to background · R${d.round}/${d.maxRounds} · ${stats} · ${d.teamId}`;
     }
-    return `Started in background · ${d.roomId}`;
+    return `Started in background · ${d.teamId}`;
   }
   if (d.status === "error") {
     return `Error: ${d.error ?? "failed"} · ${stats}`;
   }
-  return `${roomStatusLabel(d.status, d.round, d.maxRounds)} · ${stats}`;
+  return `${teamStatusLabel(d.status, d.round, d.maxRounds)} · ${stats}`;
 }
 
 /**
  * Clean, context-hygienic report handed back to the main agent.
- * Includes the agreed solution (or escalation/latest state) plus a compact
- * per-turn log; full verbatim messages stay in the room archive for `get_room`.
+ * Includes the agreed outcome (or escalation/latest state) plus a compact
+ * per-turn log; full verbatim messages stay in the team archive for `get_team`.
  */
-export function formatRoomReport(room: SubagentRoom, opts?: FormatReportOptions & { messageSeq?: number }): string {
+export function formatTeamReport(team: AgentTeam, opts?: FormatReportOptions & { messageSeq?: number }): string {
   if (opts?.messageSeq !== undefined) {
-    const found = room.messages.find((m) => m.seq === opts.messageSeq);
+    const found = team.messages.find((m) => m.seq === opts.messageSeq);
     if (!found) {
-      return `Room ${room.id} has no message #${opts.messageSeq} (valid range: 1..${room.messages.length}).`;
+      return `Team ${team.id} has no message #${opts.messageSeq} (valid range: 1..${team.messages.length}).`;
     }
     const meta = [found.model, found.verdict, `${found.toolUses} tool uses`, formatDuration(found.durationMs)]
       .filter(Boolean)
       .join(" · ");
-    return `Room ${room.id} (${room.topic}) — message #${found.seq} (R${found.round}, ${found.from} → ${found.to}, ${meta}):\n\n${found.content}`;
+    return `Team ${team.id} (${team.topic}) — message #${found.seq} (R${found.round}, ${found.from} → ${found.to}, ${meta}):\n\n${found.content}`;
   }
 
-  const elapsed = formatDuration((room.completedAt ?? Date.now()) - room.startedAt);
-  const roster = [...room.members.values()]
+  const elapsed = formatDuration((team.completedAt ?? Date.now()) - team.startedAt);
+  const roster = [...team.members.values()]
     .map((m) => {
       const meta = [m.config.mode, m.agent.model?.id ?? m.config.model?.id, m.agent.thinkingLevel].filter(Boolean).join(" · ");
       return meta ? `${m.config.name} (${meta})` : m.config.name;
     })
     .join(", ");
 
-  const head = `Room ${room.id} (${room.topic}) — ${room.status}, R${room.currentRound}/${room.maxRounds}, ${room.totalToolUses} tool uses · ${elapsed}`;
+  const head = `Team ${team.id} (${team.topic}) — ${team.status}, R${team.currentRound}/${team.maxRounds}, ${team.totalToolUses} tool uses · ${elapsed}`;
 
-  if (room.isRunning) {
+  if (team.isRunning) {
     const lines = [head, `Participants: ${roster}`];
     if (opts?.yieldedForUser) {
       lines.push("Moved to the background because the user sent a message to the main session.");
     }
-    const active = room.activeActivity;
+    const active = team.activeActivity;
     if (active) {
       const act = formatActivity(active.tool, active.target);
       lines.push(`Active: ${active.member}${act ? ` (${act})` : " (thinking)"}.`);
     }
-    if (room.messages.length > 0) {
+    if (team.messages.length > 0) {
       lines.push("", "Recent posts:");
-      for (const m of room.messages.slice(-6)) {
+      for (const m of team.messages.slice(-6)) {
         lines.push(`- #${m.seq} R${m.round} ${m.from} → ${m.to} [${m.verdict}]: ${m.summary}`);
       }
     }
     if (opts?.yieldedForUser) {
       lines.push(
         "",
-        `It continues running in the background and you will be notified when it finishes. Use get_room(id: "${room.id}") to check progress or steer_room(id: "${room.id}", message: "...") to guide it.`,
+        `It continues running in the background and you will be notified when it finishes. Use get_team(id: "${team.id}") to check progress or steer_team(id: "${team.id}", message: "...") to guide it.`,
       );
     }
     return lines.join("\n");
   }
 
   const sections: string[] = [head, `Participants: ${roster}`];
-  if (room.error) sections.push(`Error: ${room.error}`);
+  if (team.error) sections.push(`Error: ${team.error}`);
 
-  const conclusion = room.getConclusionMessage();
+  const conclusion = team.getConclusionMessage();
   if (conclusion) {
     const title =
-      room.status === "consensus"
+      team.status === "consensus"
         ? "## Agreed Solution"
-        : room.status === "escalated"
+        : team.status === "escalated"
           ? "## Escalation for Decision"
           : "## Latest Proposal / State";
     sections.push(`${title} (from ${conclusion.from}, #${conclusion.seq} [${conclusion.verdict}])\n\n${conclusion.content}`);
 
     // Attach a reviewer sign-off only when it is a separate approval applicable to this conclusion.
-    if (room.status === "consensus" && conclusion.verdict !== "approve") {
-      const finalApproval = [...room.messages]
+    if (team.status === "consensus" && conclusion.verdict !== "approve") {
+      const finalApproval = [...team.messages]
         .reverse()
         .find(
           (m) =>
             m.verdict === "approve" &&
             m.seq > conclusion.seq &&
-            m.seq >= room.currentEpochStartSeq &&
+            m.seq >= team.currentEpochStartSeq &&
             m.content.trim(),
         );
       if (finalApproval) {
@@ -415,18 +415,18 @@ export function formatRoomReport(room: SubagentRoom, opts?: FormatReportOptions 
     }
   }
 
-  if (room.messages.length > 0) {
-    const log = room.messages
+  if (team.messages.length > 0) {
+    const log = team.messages
       .map((m) => {
         const meta = [m.model, `${m.toolUses} tools`, formatDuration(m.durationMs)].filter(Boolean).join(" · ");
         return `- #${m.seq} R${m.round} ${m.from} → ${m.to} [${m.verdict}] (${meta}): ${m.summary}`;
       })
       .join("\n");
-    sections.push(`## Discussion Log (${room.messages.length} posts)\n${log}`);
+    sections.push(`## Team Log (${team.messages.length} posts)\n${log}`);
   }
 
   sections.push(
-    `Use get_room(id: "${room.id}", message_seq: N) to read any post verbatim, or steer_room(id: "${room.id}", message: "...") to continue the discussion.`,
+    `Use get_team(id: "${team.id}", message_seq: N) to read any post verbatim, or steer_team(id: "${team.id}", message: "...") to continue the team.`,
   );
 
   return sections.join("\n\n");

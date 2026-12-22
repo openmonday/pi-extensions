@@ -1,7 +1,7 @@
 /**
- * subagent.ts — one subagent: a child AgentSession plus its run state.
+ * agent.ts — one child agent: a child AgentSession plus its run state.
  *
- * A Subagent owns its session for the lifetime of the parent session, so it can
+ * An Agent owns its session for the lifetime of the parent session, so it can
  * be resumed or steered after (or while) it runs.
  */
 
@@ -10,7 +10,7 @@ import type { AgentSession, AgentSessionEvent, ToolDefinition } from "@earendil-
 import { type ChildSessionOptions, formatInheritedPrompt, shutdownAndDisposeSession } from "#src/child-session";
 import type { ThinkingLevel } from "#src/model";
 
-export type SubagentStatus = "running" | "completed" | "aborted" | "error";
+export type AgentStatus = "running" | "completed" | "aborted" | "error";
 export type BackgroundReason = "explicit" | "user_message";
 
 export interface ToolTraceEntry {
@@ -100,7 +100,7 @@ export function extractToolTarget(toolName: string, rawArgs: unknown): string | 
 /** Creates the child session; injected so the record logic is testable. */
 export type SessionFactory = (opts: ChildSessionOptions) => Promise<AgentSession>;
 
-export interface SubagentInit {
+export interface AgentInit {
   id: string;
   name?: string;
   description: string;
@@ -111,25 +111,25 @@ export interface SubagentInit {
   allowedTools?: readonly string[];
   customTools?: ToolDefinition<any, any>[];
   promptNote?: string;
-  /** Skip wrapping the first inherited prompt with single-subagent instructions (e.g. room participants wrap their own). */
+  /** Skip wrapping the first inherited prompt with single-agent instructions (e.g. team participants wrap their own). */
   skipInheritedWrap?: boolean;
   background: boolean;
   createSession: SessionFactory;
 }
 
-export class Subagent {
+export class Agent {
   readonly id: string;
   readonly name: string | undefined;
   description: string;
   background: boolean;
   backgroundReason: BackgroundReason | undefined;
-  status: SubagentStatus = "running";
+  status: AgentStatus = "running";
   result = "";
   error: string | undefined;
   startedAt = Date.now();
   completedAt: number | undefined;
   toolUses = 0;
-  /** Cumulative tool uses across all runs of this subagent (useful for multi-round rooms). */
+  /** Cumulative tool uses across all runs of this agent (useful for multi-round teams). */
   totalToolUses = 0;
   /** Latest tool the child started, for live progress. */
   activity: string | undefined;
@@ -154,7 +154,7 @@ export class Subagent {
   private turnEndListeners = new Set<() => void>();
   private userMessageListeners = new Set<(text: string) => void>();
 
-  constructor(private readonly init: SubagentInit) {
+  constructor(private readonly init: AgentInit) {
     this.id = init.id;
     this.name = init.name;
     this.description = init.description;
@@ -194,7 +194,7 @@ export class Subagent {
     for (const fn of this.listeners) fn();
   }
 
-  /** Promote a running foreground subagent to background without interrupting it. */
+  /** Promote a running foreground agent to background without interrupting it. */
   moveToBackground(reason: BackgroundReason = "user_message"): boolean {
     if (!this.isRunning) return false;
     this.background = true;
@@ -263,7 +263,7 @@ export class Subagent {
           ? formatInheritedPrompt(prompt)
           : prompt;
       const startMessageCount = session.messages.length;
-      // Never expand slash/extension commands inside delegated prompts so text like "/discuss ..."
+      // Never expand slash/extension commands inside delegated prompts so text like "/team ..."
       // cannot trigger parent-level commands or unintended nested work.
       await session.prompt(effectivePrompt, {
         expandPromptTemplates: false,
@@ -429,7 +429,7 @@ export class Subagent {
     if (session) void shutdownAndDisposeSession(session).catch(() => {});
   }
 
-  removeRoomSteers(prefixes: readonly string[]): boolean {
+  removeTeamSteers(prefixes: readonly string[]): boolean {
     const session = this.session;
     const owned = (text: string) => prefixes.some((prefix) => text.trimStart().startsWith(prefix));
     if (!session || !prefixes.length || !session.getSteeringMessages?.().some(owned)) return false;

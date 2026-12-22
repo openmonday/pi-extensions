@@ -1,5 +1,5 @@
 /**
- * child-session.ts — build a child AgentSession for a subagent.
+ * child-session.ts — build a child AgentSession for an agent or team participant.
  */
 
 import { join } from "node:path";
@@ -23,27 +23,27 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { ThinkingLevel } from "#src/model";
 
-/** Tools a child must not get, so subagents cannot spawn subagents or rooms. */
-export const SUBAGENT_TOOL_NAMES = [
-  "subagent",
-  "get_subagent_result",
-  "steer_subagent",
-  "discuss",
-  "get_room",
-  "steer_room",
+/** Tools a child must not get, so child agents cannot spawn agents or teams. */
+export const TEAM_TOOL_NAMES = [
+  "agent",
+  "get_agent",
+  "steer_agent",
+  "team",
+  "get_team",
+  "steer_team",
 ];
-const SUBAGENT_TOOL_NAME_SET = new Set(SUBAGENT_TOOL_NAMES);
+const TEAM_TOOL_NAME_SET = new Set(TEAM_TOOL_NAMES);
 
 export const CHILD_PROMPT_NOTE =
-  "You are a subagent working on a task delegated by a parent agent. Work autonomously; " +
+  "You are a child agent working on a task delegated by a parent agent. Work autonomously; " +
   "you cannot ask the user questions. Finish with a concise final answer — it is returned to the parent verbatim.";
 
 /**
- * Wrap the first prompt of a context-inheriting subagent with the subagent
+ * Wrap the first prompt of a context-inheriting child agent with the agent
  * instructions so the parent's systemPrompt stays byte-identical for KV cache reuse.
  */
 export function formatInheritedPrompt(prompt: string): string {
-  return `<subagent_instructions>\n${CHILD_PROMPT_NOTE}\n</subagent_instructions>\n\n${prompt}`;
+  return `<agent_instructions>\n${CHILD_PROMPT_NOTE}\n</agent_instructions>\n\n${prompt}`;
 }
 
 export const WILDCARD_ERROR = "Child tools require exact names; wildcard (*) patterns are not supported.";
@@ -90,10 +90,10 @@ function createChildGuardExtension(opts: {
     });
     pi.on("tool_call", (event) => {
       if (opts.isCancelled?.()) return { block: true, reason: "Child run cancelled." };
-      if (SUBAGENT_TOOL_NAME_SET.has(event.toolName)) {
+      if (TEAM_TOOL_NAME_SET.has(event.toolName)) {
         return {
           block: true,
-          reason: "Subagents cannot spawn or manage other subagents or discussion rooms.",
+          reason: "Child agents cannot spawn or manage other agents or teams.",
         };
       }
       if (opts.executableToolsAllowlist && !opts.executableToolsAllowlist.has(event.toolName) &&
@@ -101,7 +101,7 @@ function createChildGuardExtension(opts: {
             (t.exposure === "deferred" || t.exposure === "codemode"))) {
         return {
           block: true,
-          reason: `Tool "${event.toolName}" is not enabled for this subagent.`,
+          reason: `Tool "${event.toolName}" is not enabled for this agent.`,
         };
       }
       return undefined;
@@ -141,7 +141,7 @@ function closePendingToolCallsInSession(sessionManager: SessionManager): void {
       role: "toolResult",
       toolCallId: call.id,
       toolName: call.name,
-      content: [{ type: "text", text: "[Delegated to this forked subagent.]" }],
+      content: [{ type: "text", text: "[Delegated to this forked agent.]" }],
       isError: false,
       timestamp: now,
     });
@@ -203,7 +203,7 @@ export interface ChildSessionOptions {
   systemPromptOverride?: string;
   /** Optional explicit tool allowlist (e.g. from a mode preset or `tools` param). */
   allowedTools?: readonly string[];
-  /** Optional child-only custom tools (e.g. `post_room` for discussion participants). */
+  /** Optional child-only custom tools (e.g. `post_team` for team participants). */
   customTools?: ToolDefinition<any, any>[];
   /** Optional replacement for CHILD_PROMPT_NOTE when using Pi's native prompt. */
   promptNote?: string;
@@ -248,7 +248,7 @@ export async function createChildSession(
   //   on the direct tool list while allowing indirect execution of tools registered on the parent
   //   (such as codemode-only or deferred MCP tools) when codemode/tool_search is active.
   const explicitAllowedTools = hasToolAllowlist
-    ? new Set([...opts.allowedTools!.filter((name) => !SUBAGENT_TOOL_NAME_SET.has(name)), ...extraToolNames])
+    ? new Set([...opts.allowedTools!.filter((name) => !TEAM_TOOL_NAME_SET.has(name)), ...extraToolNames])
     : undefined;
 
   const inheritedActiveTools =
@@ -256,7 +256,7 @@ export async function createChildSession(
       ? new Set([
           ...(preserveExactForkPrefix
             ? parentActiveTools
-            : parentActiveTools.filter((name) => !SUBAGENT_TOOL_NAME_SET.has(name))),
+            : parentActiveTools.filter((name) => !TEAM_TOOL_NAME_SET.has(name))),
           ...extraToolNames,
         ])
       : undefined;
@@ -278,7 +278,7 @@ export async function createChildSession(
       ? parentToolsList
           .filter(
             (t) =>
-              (t.exposure === "codemode" || t.exposure === "deferred") && !SUBAGENT_TOOL_NAME_SET.has(t.name),
+              (t.exposure === "codemode" || t.exposure === "deferred") && !TEAM_TOOL_NAME_SET.has(t.name),
           )
           .map((t) => t.name)
       : [];
@@ -386,11 +386,11 @@ export async function createChildSession(
     ? undefined
     : explicitAllowedTools
       ? [
-          ...SUBAGENT_TOOL_NAMES,
+          ...TEAM_TOOL_NAMES,
           ...(explicitHasMcpServerTools ? [] : ["mcp__*"]),
           ...unrequestedMcpResources,
         ]
-      : SUBAGENT_TOOL_NAMES;
+      : TEAM_TOOL_NAMES;
 
   const resolvedModel = opts.model ?? parent.model;
   const { session } = await createAgentSession({

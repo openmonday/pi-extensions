@@ -1,59 +1,59 @@
-/** Deliver finished background subagents and rooms at a safe turn boundary. */
+/** Deliver finished background agents and teams at a safe turn boundary. */
 
 import type { BoundaryResult, TurnEndEvent } from "@earendil-works/pi-coding-agent";
-import { agentDetails, formatReport, formatRoomReport, roomDetails } from "#src/format";
-import type { SubagentRoom } from "#src/room";
-import type { Subagent } from "#src/subagent";
+import type { Agent } from "#src/agent";
+import { agentDetails, formatReport, formatTeamReport, teamDetails } from "#src/format";
+import type { AgentTeam } from "#src/team";
 
-export const NOTIFICATION_TYPE = "subagent-notification";
-export const ROOM_NOTIFICATION_TYPE = "room-notification";
+export const NOTIFICATION_TYPE = "agent-notification";
+export const TEAM_NOTIFICATION_TYPE = "team-notification";
 
-function agentNotification(agent: Subagent) {
+function agentNotification(agent: Agent) {
   agent.markDelivered();
   return {
     customType: NOTIFICATION_TYPE,
-    content: `<subagent-notification>\n${formatReport(agent)}\n</subagent-notification>`,
+    content: `<agent-notification>\n${formatReport(agent)}\n</agent-notification>`,
     display: true,
     details: { ...agentDetails(agent), id: agent.id, resultPreview: agent.result.slice(0, 2000) },
   };
 }
 
-function roomNotification(room: SubagentRoom) {
-  room.markDelivered();
+function teamNotification(team: AgentTeam) {
+  team.markDelivered();
   return {
-    customType: ROOM_NOTIFICATION_TYPE,
-    content: `<room-notification>\n${formatRoomReport(room)}\n</room-notification>`,
+    customType: TEAM_NOTIFICATION_TYPE,
+    content: `<team-notification>\n${formatTeamReport(team)}\n</team-notification>`,
     display: true,
-    details: { ...roomDetails(room), id: room.id },
+    details: { ...teamDetails(team), id: team.id },
   };
 }
 
-export type NotificationPayload = ReturnType<typeof agentNotification> | ReturnType<typeof roomNotification>;
+export type NotificationPayload = ReturnType<typeof agentNotification> | ReturnType<typeof teamNotification>;
 
 export type SendMessage = (
   message: NotificationPayload,
   options: { triggerTurn: boolean; deliverAs: "followUp" },
 ) => void;
 
-type PendingItem = { kind: "agent"; agent: Subagent } | { kind: "room"; room: SubagentRoom };
+type PendingItem = { kind: "agent"; agent: Agent } | { kind: "team"; team: AgentTeam };
 
 export class CompletionNotifier {
-  private pendingAgents = new Set<Subagent>();
-  private pendingRooms = new Set<SubagentRoom>();
+  private pendingAgents = new Set<Agent>();
+  private pendingTeams = new Set<AgentTeam>();
   private parentRunning = false;
 
   constructor(private readonly send: SendMessage) {}
 
-  onFinished(agent: Subagent): void {
+  onFinished(agent: Agent): void {
     if (!agent.background || agent.delivered || agent.isRunning) return;
     if (this.parentRunning) this.pendingAgents.add(agent);
     else this.send(agentNotification(agent), { triggerTurn: agent.status !== "aborted", deliverAs: "followUp" });
   }
 
-  onRoomFinished(room: SubagentRoom): void {
-    if (!room.background || room.delivered || room.isRunning) return;
-    if (this.parentRunning) this.pendingRooms.add(room);
-    else this.send(roomNotification(room), { triggerTurn: room.status !== "aborted", deliverAs: "followUp" });
+  onTeamFinished(team: AgentTeam): void {
+    if (!team.background || team.delivered || team.isRunning) return;
+    if (this.parentRunning) this.pendingTeams.add(team);
+    else this.send(teamNotification(team), { triggerTurn: team.status !== "aborted", deliverAs: "followUp" });
   }
 
   parentStarted(): void {
@@ -66,24 +66,24 @@ export class CompletionNotifier {
       if (a.background && !a.isRunning && !a.delivered) items.push({ kind: "agent", agent: a });
     }
     this.pendingAgents.clear();
-    for (const r of this.pendingRooms) {
-      if (r.background && !r.isRunning && !r.delivered) items.push({ kind: "room", room: r });
+    for (const t of this.pendingTeams) {
+      if (t.background && !t.isRunning && !t.delivered) items.push({ kind: "team", team: t });
     }
-    this.pendingRooms.clear();
+    this.pendingTeams.clear();
     return items;
   }
 
   private isActionable(item: PendingItem): boolean {
-    return item.kind === "agent" ? item.agent.status !== "aborted" : item.room.status !== "aborted";
+    return item.kind === "agent" ? item.agent.status !== "aborted" : item.team.status !== "aborted";
   }
 
   private toPayload(item: PendingItem): NotificationPayload {
-    return item.kind === "agent" ? agentNotification(item.agent) : roomNotification(item.room);
+    return item.kind === "agent" ? agentNotification(item.agent) : teamNotification(item.team);
   }
 
   /** Pi persists tool results before turn_end. One continuation covers the entire batch. */
   turnEnded(event: TurnEndEvent): BoundaryResult | undefined {
-    if (event.outcome !== "completed" || (!this.pendingAgents.size && !this.pendingRooms.size)) return;
+    if (event.outcome !== "completed" || (!this.pendingAgents.size && !this.pendingTeams.size)) return;
     const ready = this.drain();
     if (!ready.length) return;
     return {
@@ -104,7 +104,7 @@ export class CompletionNotifier {
 
   reset(): void {
     this.pendingAgents.clear();
-    this.pendingRooms.clear();
+    this.pendingTeams.clear();
     this.parentRunning = false;
   }
 }

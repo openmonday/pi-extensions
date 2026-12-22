@@ -3,12 +3,12 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it, vi } from "vitest";
 import type { ChildSessionOptions } from "#src/child-session";
 import extension from "#src/index";
-import { SubagentManager } from "#src/manager";
+import { TeamManager } from "#src/manager";
 import { formatModePresetsGuideline, queryModePresets } from "#src/modes";
 import { CompletionNotifier } from "#src/notifier";
-import { RoomOverlay } from "#src/room-overlay";
-import { createDiscussTool, createGetRoomTool, createSteerRoomTool, createSubagentTool } from "#src/tools";
-import { renderRoomNotification, SubagentWidget } from "#src/ui";
+import { TeamOverlay } from "#src/team-overlay";
+import { createAgentTool, createGetTeamTool, createSteerTeamTool, createTeamTool } from "#src/tools";
+import { renderTeamNotification, TeamWidget } from "#src/ui";
 
 type ScriptHandler = (ctx: {
   prompt: string;
@@ -27,7 +27,7 @@ function scriptedFactory(scripts: Record<string, ScriptHandler>) {
 
   const factory = vi.fn(async (opts: ChildSessionOptions) => {
     seenOpts.push(opts);
-    const postTool = opts.customTools?.find((t) => t.name === "post_room") as ToolDefinition<any, any> | undefined;
+    const postTool = opts.customTools?.find((t) => t.name === "post_team") as ToolDefinition<any, any> | undefined;
     // Identify participant from the prompt note (`You are "<name>"`) or model id.
     const nameMatch = opts.promptNote?.match(/^You are "([^"]+)"/);
     const key = nameMatch?.[1] ?? opts.model?.id ?? "default";
@@ -64,7 +64,7 @@ function scriptedFactory(scripts: Record<string, ScriptHandler>) {
               lastAnswer = t;
             },
             post: async (params) => {
-              if (!postTool) throw new Error("post_room tool missing");
+              if (!postTool) throw new Error("post_team tool missing");
               const res = await postTool.execute("tc", params, undefined, undefined, {} as any);
               const first = res.content[0];
               return first?.type === "text" ? first.text : "";
@@ -131,8 +131,8 @@ describe("discussion rooms", () => {
       },
     });
 
-    const manager = new SubagentManager();
-    const discuss = createDiscussTool(manager, () => factory);
+    const manager = new TeamManager();
+    const discuss = createTeamTool(manager, () => factory);
     const ctx = fakeCtx([
       { provider: "openai", id: "gpt-5.4" },
       { provider: "TokenFlux · Gemini", id: "gemini-4-neon" },
@@ -159,15 +159,15 @@ describe("discussion rooms", () => {
     expect(out).toContain("consensus");
     expect(out).toContain("V2: Double token + mutex lock.");
     expect(out).toContain("LGTM, mutex fixes the race.");
-    expect(out).toContain("Discussion Log (4 posts)");
-    expect(res.details).toMatchObject({ kind: "room", status: "consensus", round: 4 });
+    expect(out).toContain("Team Log (4 posts)");
+    expect(res.details).toMatchObject({ kind: "team", status: "consensus", round: 4 });
     expect(updates.length).toBeGreaterThan(0);
     // Reviewer's second prompt should receive the incremental V2 revision.
     expect(promptsByModel.get("reviewer")?.[1]).toContain("V2: Double token + mutex lock.");
 
     // `get_room` reads any single post verbatim by message_seq.
-    const getRoom = createGetRoomTool(manager);
-    const roomId = (res.details as any).roomId;
+    const getRoom = createGetTeamTool(manager);
+    const roomId = (res.details as any).teamId;
     const msg2 = await getRoom.execute("t2", { id: roomId, message_seq: 2 }, undefined, undefined, ctx);
     expect((msg2.content[0] as any).text).toContain("Race condition on concurrent refresh.");
   });
@@ -198,8 +198,8 @@ describe("discussion rooms", () => {
       },
     });
 
-    const manager = new SubagentManager();
-    const discuss = createDiscussTool(manager, () => factory);
+    const manager = new TeamManager();
+    const discuss = createTeamTool(manager, () => factory);
     const res = await discuss.execute(
       "t1",
       {
@@ -217,7 +217,7 @@ describe("discussion rooms", () => {
       fakeCtx(),
     );
 
-    expect(res.details).toMatchObject({ kind: "room", status: "consensus" });
+    expect(res.details).toMatchObject({ kind: "team", status: "consensus" });
     const out = (res.content[0] as any).text;
     expect(out).toContain("Draft 2 with fix");
     expect((res.details as any).turns.length).toBeGreaterThanOrEqual(5);
@@ -231,8 +231,8 @@ describe("discussion rooms", () => {
       },
       b: async () => {},
     });
-    const m1 = new SubagentManager();
-    const d1 = createDiscussTool(m1, () => esc.factory);
+    const m1 = new TeamManager();
+    const d1 = createTeamTool(m1, () => esc.factory);
     const r1 = await d1.execute(
       "t1",
       {
@@ -247,7 +247,7 @@ describe("discussion rooms", () => {
       undefined,
       fakeCtx(),
     );
-    expect(r1.details).toMatchObject({ kind: "room", status: "escalated", round: 1 });
+    expect(r1.details).toMatchObject({ kind: "team", status: "escalated", round: 1 });
     expect((r1.content[0] as any).text).toContain("SQLite or Postgres?");
 
     // 2. Hard max_rounds cap prevents infinite loop.
@@ -259,8 +259,8 @@ describe("discussion rooms", () => {
         await post({ to: "a", verdict: "request_changes", message: "Still not good" });
       },
     });
-    const m2 = new SubagentManager();
-    const d2 = createDiscussTool(m2, () => loop.factory);
+    const m2 = new TeamManager();
+    const d2 = createTeamTool(m2, () => loop.factory);
     const r2 = await d2.execute(
       "t2",
       {
@@ -276,19 +276,19 @@ describe("discussion rooms", () => {
       undefined,
       fakeCtx(),
     );
-    expect(r2.details).toMatchObject({ kind: "room", status: "max_rounds", round: 3 });
+    expect(r2.details).toMatchObject({ kind: "team", status: "max_rounds", round: 3 });
 
-    // 3. Deadlock fallback captures plain text if participant forgets `post_room`.
+    // 3. Deadlock fallback captures plain text if participant forgets `post_team`.
     const fallback = scriptedFactory({
       a: async ({ setAnswer }) => {
-        setAnswer("I forgot to call post_room, here is my plan.");
+        setAnswer("I forgot to call post_team, here is my plan.");
       },
       b: async ({ post }) => {
         await post({ to: "a", verdict: "approve", message: "Looks good!" });
       },
     });
-    const m3 = new SubagentManager();
-    const d3 = createDiscussTool(m3, () => fallback.factory);
+    const m3 = new TeamManager();
+    const d3 = createTeamTool(m3, () => fallback.factory);
     const r3 = await d3.execute(
       "t3",
       {
@@ -303,8 +303,8 @@ describe("discussion rooms", () => {
       undefined,
       fakeCtx(),
     );
-    expect(r3.details).toMatchObject({ kind: "room", status: "consensus" });
-    expect((r3.content[0] as any).text).toContain("I forgot to call post_room");
+    expect(r3.details).toMatchObject({ kind: "team", status: "consensus" });
+    expect((r3.content[0] as any).text).toContain("I forgot to call post_team");
   });
 
   it("supports steer_room on running and concluded rooms with intact unread messages", async () => {
@@ -325,9 +325,9 @@ describe("discussion rooms", () => {
       },
     });
 
-    const manager = new SubagentManager();
-    const discuss = createDiscussTool(manager, () => factory);
-    const steerRoom = createSteerRoomTool(manager);
+    const manager = new TeamManager();
+    const discuss = createTeamTool(manager, () => factory);
+    const steerRoom = createSteerTeamTool(manager);
     const ctx = fakeCtx();
 
     const launched = await discuss.execute(
@@ -345,7 +345,7 @@ describe("discussion rooms", () => {
       undefined,
       ctx,
     );
-    const roomId = (launched.details as any).roomId;
+    const roomId = (launched.details as any).teamId;
     await tick();
 
     // Steer while running: recipient receives the actual user/lead message text (not "(no new posts)").
@@ -353,8 +353,8 @@ describe("discussion rooms", () => {
     expect(steersByModel.get("a")?.[0]).toContain("Ignore legacy API");
 
     releaseA();
-    await manager.getRoom(roomId)!.done;
-    expect(manager.getRoom(roomId)!.status).toBe("consensus");
+    await manager.getTeam(roomId)!.done;
+    expect(manager.getTeam(roomId)!.status).toBe("consensus");
 
     // Reopen concluded room with steer_room (requires peer approval for the revised plan).
     const reopened = await steerRoom.execute(
@@ -364,7 +364,7 @@ describe("discussion rooms", () => {
       undefined,
       ctx,
     );
-    expect(reopened.details).toMatchObject({ kind: "room", status: "consensus" });
+    expect(reopened.details).toMatchObject({ kind: "team", status: "consensus" });
     expect((reopened.content[0] as any).text).toContain("Final plan after reopen");
   });
 
@@ -376,7 +376,7 @@ describe("discussion rooms", () => {
         else await new Promise<void>((resolve) => { release = resolve; });
       },
     });
-    const room = new SubagentManager().createRoom({
+    const room = new TeamManager().createTeam({
       topic: "timeout", prompt: "p", maxRounds: 4, background: true,
       participants: ["a", "b"].map(name => ({ name, role: name, model: undefined, thinking: undefined, inheritContext: false })),
       createSession: script.factory,
@@ -410,8 +410,8 @@ describe("discussion rooms", () => {
         await post({ to: "a", verdict: "approve", message: "Peer verified" });
       },
     });
-    const m1 = new SubagentManager();
-    const r1 = await createDiscussTool(m1, () => uni.factory).execute(
+    const m1 = new TeamManager();
+    const r1 = await createTeamTool(m1, () => uni.factory).execute(
       "t1",
       { description: "No unilateral consensus", prompt: "p", participants: [{ name: "a", role: "A" }, { name: "b", role: "B" }] },
       undefined,
@@ -419,7 +419,7 @@ describe("discussion rooms", () => {
       fakeCtx(),
     );
     expect(firstReply).toContain("recorded as a `propose`");
-    expect(r1.details).toMatchObject({ kind: "room", status: "consensus", round: 2 });
+    expect(r1.details).toMatchObject({ kind: "team", status: "consensus", round: 2 });
 
     // 2. Concurrent back-to-back steers do not duplicate earlier messages.
     let releaseA!: () => void;
@@ -434,8 +434,8 @@ describe("discussion rooms", () => {
         await post({ to: "a", verdict: "approve", message: "OK" });
       },
     });
-    const m2 = new SubagentManager();
-    const room = m2.createRoom({
+    const m2 = new TeamManager();
+    const room = m2.createTeam({
       topic: "Concurrent steer",
       prompt: "p",
       participants: [
@@ -472,8 +472,8 @@ describe("discussion rooms", () => {
         await post({ to: "a", verdict: "approve", message: "Ok" });
       },
     });
-    const m3 = new SubagentManager();
-    const liveRoom = m3.createRoom({
+    const m3 = new TeamManager();
+    const liveRoom = m3.createTeam({
       topic: "Live overlay test",
       prompt: "p",
       participants: [
@@ -486,10 +486,10 @@ describe("discussion rooms", () => {
     });
     await tick();
 
-    const overlay = new RoomOverlay(
+    const overlay = new TeamOverlay(
       { requestRender() {}, terminal: { rows: 10, columns: 40 } } as any,
       theme,
-      () => [{ kind: "live", room: liveRoom }],
+      () => [{ kind: "live", team: liveRoom }],
       liveRoom.id,
       () => {},
     );
@@ -517,7 +517,7 @@ describe("discussion rooms", () => {
     await liveRoom.done;
 
     // 4. Failed first epoch with user guidance never returns user guidance as conclusion.
-    const failRoom = new SubagentManager().createRoom({
+    const failRoom = new TeamManager().createTeam({
       topic: "Failed init",
       prompt: "p",
       participants: [
@@ -567,8 +567,8 @@ describe("discussion rooms", () => {
         await post({ to: "a", verdict: "approve", message: "Approved" });
       },
     });
-    const manager = new SubagentManager();
-    const discuss = createDiscussTool(manager, () => factory, () => loaded);
+    const manager = new TeamManager();
+    const discuss = createTeamTool(manager, () => factory, () => loaded);
     const ctx = fakeCtx([
       { provider: "TokenFlux · Gemini", id: "gemini-4-hydrogen" },
       { provider: "openai", id: "gpt-5.4" },
@@ -596,14 +596,14 @@ describe("discussion rooms", () => {
     expect(seenOpts[1]?.thinking).toBe("medium");
 
     // Single subagent tool also rejects unknown mode cleanly.
-    const single = createSubagentTool(manager, () => factory, () => loaded);
+    const single = createAgentTool(manager, () => factory, () => loaded);
     const bad = await single.execute("t2", { prompt: "p", description: "d", mode: "missing" }, undefined, undefined, ctx);
     expect((bad.content[0] as any).text).toContain('Unknown mode "missing"');
   });
 
   it("validates participant names and minimum count", async () => {
-    const manager = new SubagentManager();
-    const discuss = createDiscussTool(manager);
+    const manager = new TeamManager();
+    const discuss = createTeamTool(manager);
     const ctx = fakeCtx();
 
     const tooFew = await discuss.execute(
@@ -641,8 +641,8 @@ describe("discussion rooms", () => {
         await post({ to: "a", verdict: "approve", message: "Approved!" });
       },
     });
-    const manager = new SubagentManager();
-    const discuss = createDiscussTool(manager, () => factory);
+    const manager = new TeamManager();
+    const discuss = createTeamTool(manager, () => factory);
     const res = await discuss.execute(
       "t1",
       {
@@ -665,7 +665,7 @@ describe("discussion rooms", () => {
       theme,
       { isPartial: false, outputPad: 1 } as any,
     ).render(100);
-    expect(callOut[0]).toContain("Discuss Render test");
+    expect(callOut[0]).toContain("Team Render test");
     expect(callOut[0]).toContain("gpt ↔ gemini");
 
     const collapsed = discuss.renderResult!(res as any, { expanded: false, isPartial: false }, theme, { outputPad: 1 } as any).render(100);
@@ -674,20 +674,20 @@ describe("discussion rooms", () => {
     const expanded = discuss.renderResult!(res as any, { expanded: true, isPartial: false }, theme, { outputPad: 1 } as any).render(100);
     expect(expanded.join("\n")).toContain("a → b");
 
-    const room = manager.listRooms()[0]!;
-    const widget = new SubagentWidget({ requestRender() {} } as any, theme, () => [], () => true, () => [room]);
-    expect(widget.render(120).join("\n")).toContain("[Room] Render test");
+    const room = manager.listTeams()[0]!;
+    const widget = new TeamWidget({ requestRender() {} } as any, theme, () => [], () => true, () => [room]);
+    expect(widget.render(120).join("\n")).toContain("[Team] Render test");
     widget.dispose();
 
-    const notif = renderRoomNotification({ details: { ...(res.details as any), id: room.id } } as any, { expanded: true, outputPad: 1 } as any, theme);
-    expect(notif!.render(100).join("\n")).toContain("Discuss Render test");
+    const notif = renderTeamNotification({ details: { ...(res.details as any), id: room.id } } as any, { expanded: true, outputPad: 1 } as any, theme);
+    expect(notif!.render(100).join("\n")).toContain("Team Render test");
 
     // Overlay renders chat and switches to activity tab on Tab, closes on Esc.
     let closed = false;
-    const overlay = new RoomOverlay(
+    const overlay = new TeamOverlay(
       { requestRender() {}, terminal: { rows: 30, columns: 100 } } as any,
       theme,
-      () => [{ kind: "live", room }],
+      () => [{ kind: "live", team: room }],
       room.id,
       () => {
         closed = true;
@@ -712,8 +712,8 @@ describe("discussion rooms", () => {
         await post({ to: "a", verdict: "approve", message: "Done" });
       },
     });
-    const manager = new SubagentManager(undefined, undefined, (r) => notifier.onRoomFinished(r));
-    const room = manager.createRoom({
+    const manager = new TeamManager(undefined, undefined, (r) => notifier.onTeamFinished(r));
+    const room = manager.createTeam({
       topic: "BG room",
       prompt: "Run in bg",
       participants: [
@@ -727,11 +727,11 @@ describe("discussion rooms", () => {
     await room.done;
     await tick();
     expect(sent).toHaveLength(1);
-    expect(sent[0].msg.customType).toBe("room-notification");
+    expect(sent[0].msg.customType).toBe("team-notification");
     expect(sent[0].opts.triggerTurn).toBe(true);
   });
 
-  it("registers /discuss, /room, and all 6 tools in extension entry", () => {
+  it("registers /team, /teams, and all 6 tools in extension entry", () => {
     const tools: string[] = [];
     const commands: string[] = [];
     const handlers = new Map<string, any>();
@@ -745,13 +745,13 @@ describe("discussion rooms", () => {
       sendUserMessage() {},
       appendEntry() {},
     } as any);
-    expect(tools).toEqual(["subagent", "get_subagent_result", "steer_subagent", "discuss", "get_room", "steer_room"]);
-    expect(commands).toEqual(["discuss", "room"]);
+    expect(tools).toEqual(["agent", "get_agent", "steer_agent", "team", "get_team", "steer_team"]);
+    expect(commands).toEqual(["team", "teams"]);
     expect(handlers.has("before_agent_start")).toBe(true);
   });
 
-  it("blocks duplicate post_room in one turn, never fabricates consensus on fallback, and picks escalation conclusion", async () => {
-    // 1. Multiple post_room calls in one turn: second call is rejected.
+  it("blocks duplicate post_team in one turn, never fabricates consensus on fallback, and picks escalation conclusion", async () => {
+    // 1. Multiple post_team calls in one turn: second call is rejected.
     let secondReply = "";
     const dup = scriptedFactory({
       a: async ({ post }) => {
@@ -762,8 +762,8 @@ describe("discussion rooms", () => {
         await post({ to: "a", verdict: "approve", message: "Approved" });
       },
     });
-    const m1 = new SubagentManager();
-    await createDiscussTool(m1, () => dup.factory).execute(
+    const m1 = new TeamManager();
+    await createTeamTool(m1, () => dup.factory).execute(
       "t1",
       { description: "Dup guard", prompt: "p", participants: [{ name: "a", role: "A" }, { name: "b", role: "B" }], max_rounds: 2 },
       undefined,
@@ -771,7 +771,7 @@ describe("discussion rooms", () => {
       fakeCtx(),
     );
     expect(secondReply).toContain("already posted");
-    expect(m1.listRooms()[0]!.status).toBe("consensus");
+    expect(m1.listTeams()[0]!.status).toBe("consensus");
 
     // 2. Fallback plain text at max_rounds produces `max_rounds`, NOT fabricated `consensus`.
     const fb = scriptedFactory({
@@ -782,15 +782,15 @@ describe("discussion rooms", () => {
         setAnswer("This design is incorrect.");
       },
     });
-    const m2 = new SubagentManager();
-    const r2 = await createDiscussTool(m2, () => fb.factory).execute(
+    const m2 = new TeamManager();
+    const r2 = await createTeamTool(m2, () => fb.factory).execute(
       "t2",
       { description: "No fake consensus", prompt: "p", participants: [{ name: "a", role: "A" }, { name: "b", role: "B" }], max_rounds: 2 },
       undefined,
       undefined,
       fakeCtx(),
     );
-    expect(r2.details).toMatchObject({ kind: "room", status: "max_rounds" });
+    expect(r2.details).toMatchObject({ kind: "team", status: "max_rounds" });
     expect((r2.content[0] as any).text).not.toContain("## Agreed Solution");
 
     // 3. Escalation after proposal returns escalation message, not earlier proposal.
@@ -802,15 +802,15 @@ describe("discussion rooms", () => {
         await post({ to: "lead", verdict: "escalate", message: "Need product sign-off on Redis cost" });
       },
     });
-    const m3 = new SubagentManager();
-    const r3 = await createDiscussTool(m3, () => esc.factory).execute(
+    const m3 = new TeamManager();
+    const r3 = await createTeamTool(m3, () => esc.factory).execute(
       "t3",
       { description: "Escalate check", prompt: "p", participants: [{ name: "a", role: "A" }, { name: "b", role: "B" }] },
       undefined,
       undefined,
       fakeCtx(),
     );
-    expect(r3.details).toMatchObject({ kind: "room", status: "escalated" });
+    expect(r3.details).toMatchObject({ kind: "team", status: "escalated" });
     expect((r3.content[0] as any).text).toContain("## Escalation for Decision (from b");
     expect((r3.content[0] as any).text).toContain("Need product sign-off on Redis cost");
 
@@ -820,10 +820,10 @@ describe("discussion rooms", () => {
     expect(loaded.has("broken")).toBe(false);
 
     // 5. `get_room(message_seq)` uses room_message details and renders actual message text.
-    const getRoom = createGetRoomTool(m3);
-    const roomId = m3.listRooms()[0]!.id;
+    const getRoom = createGetTeamTool(m3);
+    const roomId = m3.listTeams()[0]!.id;
     const msgRes = await getRoom.execute("t4", { id: roomId, message_seq: 2 }, undefined, undefined, fakeCtx());
-    expect(msgRes.details).toMatchObject({ kind: "room_message", seq: 2, found: true });
+    expect(msgRes.details).toMatchObject({ kind: "team_message", seq: 2, found: true });
     const theme = { fg: (_c: string, t: string) => t, bg: (_c: string, t: string) => t, bold: (t: string) => t } as any;
     const rendered = getRoom.renderResult!(msgRes as any, { expanded: true, isPartial: false }, theme, { outputPad: 1 } as any).render(100);
     expect(rendered.join("\n")).toContain("Need product sign-off on Redis cost");
@@ -858,8 +858,8 @@ describe("discussion rooms", () => {
         }
       },
     });
-    const manager = new SubagentManager();
-    const pending = createDiscussTool(manager, () => factory).execute(
+    const manager = new TeamManager();
+    const pending = createTeamTool(manager, () => factory).execute(
       "t1",
       {
         description: "Concurrent revision",
@@ -879,22 +879,22 @@ describe("discussion rooms", () => {
     // Wait for B to reject V1 and A to publish V2 while C is still on V1.
     for (let i = 0; i < 30; i++) {
       await tick();
-      if (manager.listRooms()[0]?.messages.some((m) => m.content === "V2 revised")) break;
+      if (manager.listTeams()[0]?.messages.some((m) => m.content === "V2 revised")) break;
     }
     releaseC();
     const res = await pending;
-    expect(res.details).toMatchObject({ kind: "room", status: "consensus" });
+    expect(res.details).toMatchObject({ kind: "team", status: "consensus" });
     // C must have run a second turn to actually review V2!
     expect(promptsByModel.get("c")?.length).toBe(2);
     expect(promptsByModel.get("c")?.[1]).toContain("V2 revised");
 
     // Overlay Unicode grapheme backspace test.
-    const room = manager.listRooms()[0]!;
+    const room = manager.listTeams()[0]!;
     const theme = { fg: (_c: string, t: string) => t, bg: (_c: string, t: string) => t, bold: (t: string) => t } as any;
-    const overlay = new RoomOverlay(
+    const overlay = new TeamOverlay(
       { requestRender() {}, terminal: { rows: 24, columns: 80 } } as any,
       theme,
-      () => [{ kind: "live", room }],
+      () => [{ kind: "live", team: room }],
       room.id,
       () => {},
     );
