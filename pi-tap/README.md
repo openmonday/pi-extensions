@@ -1,10 +1,10 @@
-# pi-relay
+# pi-tap
 
 Adds third-party API relays to pi like official providers. Each model gets its official parameters, and its price is the official price × the relay's multiplier.
 
 ## Files
 
-Both live in `~/.pi/agent/extensions/pi-relay/`. They are JSON with comments, created on first use and re-read on every command.
+Both live in `~/.pi/agent/extensions/pi-tap/`. They are JSON with comments, created on first use and re-read on every command.
 
 - **`providers.json`**: your relays. Each entry becomes one provider in `~/.pi/agent/models.json`, with its `baseUrl` and protocol (`api`) written as they are:
 
@@ -31,15 +31,15 @@ Both live in `~/.pi/agent/extensions/pi-relay/`. They are JSON with comments, cr
 
 ## Commands
 
-- **`/add-relay`**: pick a relay from `providers.json`, then:
+- **`/tap`**: pick a relay from `providers.json`, then:
   1. Enter the API key. Leave it empty to keep the current one.
-  2. pi-relay fetches the relay's model list. Tick the models to import; each is tagged `preset` or `pi` by where its config comes from.
+  2. pi-tap fetches the relay's model list. Tick the models to import; each is tagged `preset` or `pi` by where its config comes from.
   3. Enter the price multiplier, e.g. `0.5`. Leave it empty to keep the current one. You confirm each model's official and new price before anything is saved.
 
   Running it again on the same relay refreshes the model list and parameters. It keeps each model's name and any extra fields you added.
-- **`/reprice-relay`**: change a relay's multiplier in `models.json`. New prices are the official prices × the new multiplier. Models without an official price are left alone.
-- **`/remove-relay`**: remove a relay, with its key and models, from `models.json`.
+- **`/price`**: change a relay's multiplier in `models.json`. New prices are the official prices × the new multiplier. Models without an official price are left alone.
+- **`/untap`**: remove a relay, with its key and models, from `models.json`.
 
-Every write keeps the comments in `models.json`. A backup goes to `~/.pi/agent/extensions/pi-relay/backups/`, and the change is rolled back if pi rejects it.
+Every write keeps the comments in `models.json`. A backup goes to `~/.pi/agent/extensions/pi-tap/backups/`, and the change is rolled back if pi rejects it.
 
-pi's own `/login` and `/logout` are unchanged. pi has no setting to hide built-in commands. `~/.pi/agent/models-store.json` is pi's cache of built-in providers' model lists; pi-relay does not write to it.
+pi's own `/login` and `/logout` are unchanged. pi has no setting to hide built-in commands. `~/.pi/agent/models-store.json` is pi's cache of built-in providers' model lists; pi-tap does not write to it.

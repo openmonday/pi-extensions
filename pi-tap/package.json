@@ -1,7 +1,7 @@
 {
-  "name": "pi-relay",
+  "name": "pi-tap",
   "version": "0.1.0",
-  "description": "/add-relay, /reprice-relay, /remove-relay: add third-party API relays like official providers, priced at official rates × a multiplier",
+  "description": "/tap, /price, /untap: add third-party API relays like official providers, priced at official rates × a multiplier",
   "license": "MIT",
   "keywords": [
     "pi-package",
@@ -13,7 +13,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/openmonday/pi-extensions.git",
-    "directory": "pi-relay"
+    "directory": "pi-tap"
   },
   "type": "module",
   "engines": {

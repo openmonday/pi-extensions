@@ -36,7 +36,7 @@ export class Store {
   readonly backupDir: string;
   readonly agentDir: string;
 
-  constructor(agentDir: string, backupDir = join(agentDir, "extensions", "pi-relay", "backups")) {
+  constructor(agentDir: string, backupDir = join(agentDir, "extensions", "pi-tap", "backups")) {
     this.agentDir = agentDir;
     this.modelsPath = join(agentDir, "models.json");
     this.backupDir = backupDir;

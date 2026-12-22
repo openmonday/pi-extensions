@@ -1,7 +1,7 @@
 // The three commands:
-//   /add-relay      providers.json → API key → fetch models → tick models → model presets → multiplier → pi's models.json
-//   /remove-relay   remove a relay provider from pi's models.json
-//   /reprice-relay  re-price a provider in pi's models.json with a new multiplier
+//   /tap    providers.json → API key → fetch models → tick models → model presets → multiplier → pi's models.json
+//   /untap  remove a relay provider from pi's models.json
+//   /price  re-price a provider in pi's models.json with a new multiplier
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { buildModel, looksLikeChatModel, safeCompat, mergeExisting, type ModelEntry } from "./build.ts";
 import { type CatalogCost, type CatalogModel, findOfficial, formatPrice, prepareCatalog, scaleCost } from "./catalog.ts";
@@ -96,7 +96,7 @@ function load<T>(ctx: ExtensionContext, dir: SettingsDir, read: () => T): T | un
 }
 
 export async function addRelay(store: Store, dir: SettingsDir, ctx: ExtensionContext) {
-  if (ctx.mode !== "tui") return ctx.ui.notify("/add-relay needs the interactive TUI", "error");
+  if (ctx.mode !== "tui") return ctx.ui.notify("/tap needs the interactive TUI", "error");
   const defs = load(ctx, dir, () => dir.providers());
   if (!defs) return;
   if (!defs.length) return ctx.ui.notify(`No relays yet. Add them to ${dir.providersPath} (see the example in the file).`, "warning");

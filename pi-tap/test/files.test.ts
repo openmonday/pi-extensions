@@ -48,7 +48,7 @@ test("parseMultiplier accepts numbers and percents", () => {
 });
 
 test("Store backs up before writing and restores", () => {
-  const dir = mkdtempSync(join(tmpdir(), "pi-relay-"));
+  const dir = mkdtempSync(join(tmpdir(), "pi-tap-"));
   const store = new Store(dir);
   writeFileSync(store.modelsPath, `{ "providers": { "a": { "models": [] } } }\n`);
   store.editModels([[["providers", "b"], { baseUrl: "https://b", models: [{ id: "m" }] }]]);
@@ -61,14 +61,14 @@ test("Store backs up before writing and restores", () => {
 });
 
 test("Store refuses to edit a broken models.json", () => {
-  const dir = mkdtempSync(join(tmpdir(), "pi-relay-"));
+  const dir = mkdtempSync(join(tmpdir(), "pi-tap-"));
   const store = new Store(dir);
   writeFileSync(store.modelsPath, `{ "providers": `);
   assert.throws(() => store.editModels([[["providers", "x"], {}]]));
 });
 
 test("Store creates models.json when missing", () => {
-  const dir = mkdtempSync(join(tmpdir(), "pi-relay-"));
+  const dir = mkdtempSync(join(tmpdir(), "pi-tap-"));
   const store = new Store(dir);
   assert.equal(store.editModels([[["providers", "x"], { models: [] }]]), undefined);
   const data = parseJsonc<any>(readFileSync(store.modelsPath, "utf8"));

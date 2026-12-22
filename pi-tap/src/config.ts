@@ -1,4 +1,4 @@
-// pi-relay's own files in ~/.pi/agent/extensions/pi-relay/ (JSON with comments,
+// pi-tap's own files in ~/.pi/agent/extensions/pi-tap/ (JSON with comments,
 // created on first use, re-read on every command):
 //   providers.json      relays: pi provider id → baseUrl and protocol
 //   model-presets.json  models: official parameters and price, by model id
@@ -29,7 +29,7 @@ export interface ProviderDef {
   api: ApiKind;
 }
 
-export const PROVIDERS_TEXT = `// Relays you can import with /add-relay. Each entry becomes one provider in ~/.pi/agent/models.json.
+export const PROVIDERS_TEXT = `// Relays you can import with /tap. Each entry becomes one provider in ~/.pi/agent/models.json.
 // Key: the provider id in pi. "baseUrl" and "api" are written to pi as they are, so use the URL
 // the relay documents for that protocol:
 //   openai-completions / openai-responses   usually https://host/v1
@@ -44,7 +44,7 @@ export const PROVIDERS_TEXT = `// Relays you can import with /add-relay. Each en
 }
 `;
 
-export const PRESETS_TEXT = `// Model parameters and OFFICIAL prices, used by /add-relay and /reprice-relay.
+export const PRESETS_TEXT = `// Model parameters and OFFICIAL prices, used by /tap and /price.
 // Key: the exact model id. Value: written like a model in ~/.pi/agent/models.json, without baseUrl
 // (it comes from providers.json). "cost" is the official price in USD per 1M tokens; the relay's
 // multiplier is applied to it. Models not listed here use pi's built-in config and price when pi

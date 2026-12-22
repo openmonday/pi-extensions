@@ -61,9 +61,9 @@ after(() => {
 });
 
 function setup(providers: string, presets?: string) {
-  const root = mkdtempSync(join(tmpdir(), "pi-relay-"));
+  const root = mkdtempSync(join(tmpdir(), "pi-tap-"));
   const store = new Store(root);
-  const dir = new SettingsDir(join(root, "extensions", "pi-relay"));
+  const dir = new SettingsDir(join(root, "extensions", "pi-tap"));
   dir.providers(); // seed both files
   dir.presets();
   writeFileSync(dir.providersPath, providers);
@@ -71,7 +71,7 @@ function setup(providers: string, presets?: string) {
   return { store, dir };
 }
 
-test("add-relay: provider → key → models → presets → multiplier → models.json", async () => {
+test("tap: provider → key → models → presets → multiplier → models.json", async () => {
   const { store, dir } = setup(
     `{ "fan": { "name": "Fan", "baseUrl": "${relay.url}/v1", "api": "openai-completions" } }`,
     `{ "deepseek-flash": { "maxTokens": 8000, "cost": { "input": 1, "output": 4 } } }`,
@@ -94,7 +94,7 @@ test("add-relay: provider → key → models → presets → multiplier → mode
   assert.deepEqual(byId["text-embedding-3-large"], { id: "text-embedding-3-large", name: "text-embedding-3-large", reasoning: true, input: ["text", "image"], contextWindow: 1048576, maxTokens: 65536 });
 });
 
-test("add-relay again: keeps the key, name and current multiplier, removes unticked models", async () => {
+test("tap again: keeps the key, name and current multiplier, removes unticked models", async () => {
   const { store, dir } = setup(`{ "fan": { "baseUrl": "${relay.url}/v1", "api": "openai-completions" } }`);
   store.editModels([[["providers", "fan"], { baseUrl: `${relay.url}/v1`, api: "openai-completions", apiKey: GOOD_KEY, models: [{ id: "deepseek-flash", name: "My DS", cost: { input: 0.15, output: 0.6 } }, { id: "retired" }] }]]);
   // List: remote models first, then "retired" (not offered). Untick retired via the filter.
@@ -106,7 +106,7 @@ test("add-relay again: keeps the key, name and current multiplier, removes untic
   assert.deepEqual(p.models!.map((m) => [m.id, m.name, m.maxTokens, m.cost]), [["deepseek-flash", "My DS", 384000, { input: 0.15, output: 0.6, cacheRead: 0.015, cacheWrite: 0.1875 }]]);
 });
 
-test("add-relay points to providers.json when it is empty, and reports broken files", async () => {
+test("tap points to providers.json when it is empty, and reports broken files", async () => {
   const { store, dir } = setup(`{}`);
   const a = makeCtx({ select: [], input: [], keys: [] });
   await addRelay(store, dir, a.ctx);
@@ -117,7 +117,7 @@ test("add-relay points to providers.json when it is empty, and reports broken fi
   assert.match(b.notes[0][1], /providers.json: .* at line 1/);
 });
 
-test("reprice-relay re-prices from official prices and leaves unknown models alone", async () => {
+test("price re-prices from official prices and leaves unknown models alone", async () => {
   const { store, dir } = setup(`{}`);
   store.editModels([[["providers", "fan"], { baseUrl: "https://x/v1", api: "openai-completions", apiKey: "k", models: [{ id: "claude-opus-5-5", cost: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 } }, { id: "mystery", cost: { input: 9, output: 9 } }] }]]);
   const { ctx, confirms, notes } = makeCtx({ select: ["fan"], input: ["0.8"], keys: [] });
@@ -130,7 +130,7 @@ test("reprice-relay re-prices from official prices and leaves unknown models alo
   assert.deepEqual(models[1].cost, { input: 9, output: 9 });
 });
 
-test("remove-relay removes the provider after confirmation", async () => {
+test("untap removes the provider after confirmation", async () => {
   const { store } = setup(`{}`);
   store.editModels([[["providers", "fan"], { baseUrl: "https://x/v1", api: "openai-completions", apiKey: "k", models: [{ id: "m" }] }]]);
   const { ctx } = makeCtx({ select: ["fan"], input: [], keys: [], confirm: [true] });

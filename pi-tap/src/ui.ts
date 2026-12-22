@@ -167,11 +167,11 @@ export async function pickMany(
 /** Run async work behind a cancellable loader. Resolves undefined when cancelled. */
 export async function withLoader<T>(ctx: ExtensionContext, message: string, work: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
   if (ctx.mode !== "tui") {
-    ctx.ui.setStatus("pi-relay", message);
+    ctx.ui.setStatus("pi-tap", message);
     try {
       return await work(new AbortController().signal);
     } finally {
-      ctx.ui.setStatus("pi-relay", undefined);
+      ctx.ui.setStatus("pi-tap", undefined);
     }
   }
   let failure: unknown;
