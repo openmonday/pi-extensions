@@ -48,8 +48,25 @@ export function registerModes(pi: ExtensionAPI, { modes, initial }: { modes: Map
     }
     return true;
   }
+  pi.events?.on('modes:list', (reply: unknown) => {
+    if (typeof reply !== 'function') return;
+    const snapshot = new Map<string, Mode>();
+    for (const [id, spec] of modes) {
+      snapshot.set(id, { ...spec, ...(spec.tools ? { tools: [...spec.tools] } : {}) });
+    }
+    (reply as (modes: ReadonlyMap<string, Mode>) => void)(snapshot);
+  });
   pi.on('session_start', async (_, ctx) => {
     original = [...pi.getActiveTools()];
+    // Leave ephemeral headless child sessions (e.g. in-process delegated sessions) untouched,
+    // while preserving saved modes on interactive sessions and persisted forks (even headless).
+    const isPersisted = Boolean(ctx.sessionManager.getSessionFile?.());
+    if (!ctx.hasUI && !isPersisted && ctx.sessionManager.getHeader?.()?.parentSession) {
+      name = 'native';
+      mode = native;
+      locked = true;
+      return;
+    }
     const entries = ctx.sessionManager.getEntries();
     const entry = entries.findLast(e => e.type === 'custom' && e.customType === key);
     const saved = entry?.type === 'custom' ? entry.data as { name: string; locked: boolean } : undefined;

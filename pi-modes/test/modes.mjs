@@ -135,3 +135,80 @@ test('minimal and web default to TokenFlux Gemini with medium thinking', async t
   assert.deepEqual(s.ctx.model, expected);
   assert.equal(s.state.thinking, 'medium');
 });
+
+test('headless child sessions stay native while interactive forks preserve saved modes, and modes:list exposes snapshots', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'pi-modes-child-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const config = loadConfig(dir);
+  const handlers = {};
+  const bus = new Map();
+  let tools = ['bash', 'read'];
+  const ctx = {
+    hasUI: false,
+    sessionManager: {
+      getEntries: () => [],
+      getHeader: () => ({ parentSession: 'parent-123' }),
+    },
+    isIdle: () => true,
+    model: { provider: 'custom', id: 'child-model' },
+    modelRegistry: { find: () => ({ provider: 'TokenFlux · Gemini', id: 'gemini-4-hydrogen' }) },
+    ui: { setStatus() {}, notify() {} },
+  };
+  let setModelCalls = 0;
+  registerModes({
+    on: (event, fn) => handlers[event] = fn,
+    events: { on: (ch, fn) => bus.set(ch, fn) },
+    registerCommand() {},
+    registerShortcut() {},
+    async setModel() { setModelCalls++; return true; },
+    getThinkingLevel: () => 'high',
+    setThinkingLevel() {},
+    getActiveTools: () => tools,
+    setActiveTools: names => tools = names,
+    getAllTools: () => [{ name: 'bash' }, { name: 'read' }],
+    appendEntry() {},
+  }, config);
+  await handlers.session_start({}, ctx);
+  assert.equal(setModelCalls, 0);
+  assert.deepEqual(tools, ['bash', 'read']);
+  assert.equal(handlers.before_agent_start({ systemPromptOptions: {} }, ctx), undefined);
+  assert.equal(handlers.tool_call({ toolName: 'bash' }), undefined);
+
+  // Interactive or headless persisted /fork still restores its saved read-only mode.
+  for (const hasUI of [true, false]) {
+    const forkHandlers = {};
+    let forkTools = ['bash', 'read'];
+    registerModes({
+      on: (event, fn) => forkHandlers[event] = fn,
+      registerCommand() {},
+      registerShortcut() {},
+      async setModel() { return true; },
+      getThinkingLevel: () => 'medium',
+      setThinkingLevel() {},
+      getActiveTools: () => forkTools,
+      setActiveTools: names => forkTools = names,
+      getAllTools: () => [...config.modes.get('plan').tools, 'bash'].map(name => ({ name })),
+      appendEntry() {},
+    }, config);
+    await forkHandlers.session_start({}, {
+      hasUI,
+      sessionManager: {
+        getSessionFile: () => '/tmp/forked.jsonl',
+        getEntries: () => [{ type: 'custom', customType: 'pi-modes', data: { name: 'plan', locked: true } }],
+        getHeader: () => ({ parentSession: 'parent-123' }),
+      },
+      isIdle: () => true,
+      modelRegistry: { find: () => undefined },
+      ui: { setStatus() {}, notify() {} },
+    });
+    assert.ok(!forkTools.includes('bash'));
+    assert.equal(forkHandlers.tool_call({ toolName: 'bash' }).block, true);
+  }
+
+  let snapshot;
+  bus.get('modes:list')(m => { snapshot = m; });
+  assert.ok(snapshot instanceof Map);
+  assert.equal(snapshot.get('web').model, 'TokenFlux · Gemini/gemini-4-hydrogen');
+  snapshot.get('web').tools.push('mutated');
+  assert.ok(!config.modes.get('web').tools.includes('mutated'));
+});
