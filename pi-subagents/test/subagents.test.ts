@@ -7,6 +7,7 @@ import { resolveModel } from "#src/model";
 import { CompletionNotifier } from "#src/notifier";
 import type { SessionFactory } from "#src/subagent";
 import { createGetResultTool, createSteerTool, createSubagentTool } from "#src/tools";
+import { renderSubagentNotification } from "#src/ui";
 
 vi.mock("#src/child-session", { spy: true });
 
@@ -157,8 +158,13 @@ describe("background lifecycle", () => {
     let widget: any;
     let input: any;
     let idle = false;
+    let pendingMessages = false;
     const ctx = {
-      hasUI: true, mode: "tui", signal: controller.signal, isIdle: () => idle,
+      hasUI: true,
+      mode: "tui",
+      signal: controller.signal,
+      isIdle: () => idle,
+      hasPendingMessages: () => pendingMessages,
       ui: {
         getEditorText: () => editor.draft,
         setWidget(_key: string, value: any) {
@@ -183,6 +189,9 @@ describe("background lifecycle", () => {
       controller, sendMessage, emit, editor, tui,
       lines: () => (Array.isArray(widget) ? widget : widget?.render(120) ?? []).join("\n"),
       key: (data: string) => input?.(data),
+      setPending(value: boolean) {
+        pendingMessages = value;
+      },
       settle(aborted: boolean) {
         idle = true;
         return emit("agent_settled", { aborted });
@@ -193,7 +202,16 @@ describe("background lifecycle", () => {
         const result = await tools.get("subagent").execute("t", { description, prompt: "p", run_in_background: true }, ctx.signal, undefined, ctx);
         return { ...fake, id: result.details.agentId };
       },
-      get: (id: string) => tools.get("get_subagent_result").execute("g", { id }, ctx.signal, undefined, ctx),
+      startForeground(description: string, onUpdate?: any) {
+        const fake = fakeSession("foreground answer");
+        vi.mocked(createChildSession).mockResolvedValueOnce(fake.session as unknown as AgentSession);
+        const pending = tools
+          .get("subagent")
+          .execute("t", { description, prompt: "p" }, ctx.signal, onUpdate, ctx);
+        return { ...fake, pending };
+      },
+      get: (id: string, extra: Record<string, unknown> = {}, onUpdate?: any) =>
+        tools.get("get_subagent_result").execute("g", { id, ...extra }, ctx.signal, onUpdate, ctx),
     };
   }
 
@@ -280,6 +298,138 @@ describe("background lifecycle", () => {
     expect(child.session.abort).toHaveBeenCalledTimes(1);
     expect(h.sendMessage.mock.calls[0][1].triggerTurn).toBe(false);
     expect(h.key("\x1b")).toBeUndefined();
+  });
+
+  it("moves a foreground subagent to background when the user sends a steering message", async () => {
+    const h = harness();
+    const fg = h.startForeground("explore repo");
+    await tick();
+    fg.emit({ type: "tool_execution_start", toolCallId: "c1", toolName: "read", args: { path: "src/index.ts" } });
+    fg.emit({ type: "tool_execution_end", toolCallId: "c1", toolName: "read", isError: false });
+    fg.emit({ type: "tool_execution_start", toolCallId: "c2", toolName: "bash", args: { command: "npm test" } });
+
+    // Simulate Pi queueing a user steer message after input handlers run.
+    h.emit("input", { text: "子代理怎么还没有做完", source: "interactive", streamingBehavior: "steer" });
+    h.setPending(true);
+
+    const result = await fg.pending;
+    expect(fg.session.abort).not.toHaveBeenCalled();
+    expect(result.details).toMatchObject({
+      status: "background",
+      backgroundReason: "user_message",
+      activity: "bash",
+      activityTarget: "npm test",
+      toolUses: 2,
+    });
+    expect(result.details.recentTools).toHaveLength(2);
+    const body = result.content[0].text;
+    expect(body).toContain("Moved to the background");
+    expect(body).toContain("Bash npm test");
+    expect(body).toContain("Read src/index.ts");
+
+    // Promoted child is now visible in the background widget and notifies upon completion.
+    expect(h.lines()).toContain("explore repo");
+    expect(h.lines()).toContain("Bash npm test");
+
+    await h.settle(false);
+    expect(h.lines()).toContain("esc to stop");
+    fg.finish();
+    await tick();
+    expect(h.sendMessage).toHaveBeenCalledTimes(1);
+    expect(h.sendMessage.mock.calls[0][0].content).toContain("foreground answer");
+    expect(h.sendMessage.mock.calls[0][1]).toEqual({ triggerTurn: true, deliverAs: "followUp" });
+    await h.emit("session_shutdown");
+  });
+
+  it("yields get_subagent_result(wait: true) on steer and streams progress updates", async () => {
+    const h = harness();
+    const bg = await h.start("slow job");
+    const updates: any[] = [];
+    const waiting = h.get(bg.id, { wait: true, timeout_seconds: 60 }, (u: any) => updates.push(u));
+    await tick();
+    bg.emit({ type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: { command: "sleep 30" } });
+    expect(updates.some((u) => u.details?.activityTarget === "sleep 30")).toBe(true);
+
+    h.emit("input", { text: "还在跑吗", source: "interactive", streamingBehavior: "steer" });
+    h.setPending(true);
+
+    const result = await waiting;
+    expect(result.content[0].text).toContain("Moved to the background");
+    expect(result.content[0].text).toContain("Bash sleep 30");
+    expect(result.details.status).toBe("running");
+
+    // Still delivers notification when finished later.
+    await h.settle(false);
+    bg.finish();
+    await tick();
+    expect(h.sendMessage).toHaveBeenCalledTimes(1);
+    await h.emit("session_shutdown");
+  });
+
+  it("does not detach foreground waits for followUp or inputs handled by another extension", async () => {
+    const h = harness();
+    const fg = h.startForeground("keep waiting");
+    await tick();
+
+    // Alt+Enter followUp should not detach.
+    h.emit("input", { text: "later", source: "interactive", streamingBehavior: "followUp" });
+    h.setPending(true);
+    await new Promise((r) => setTimeout(r, 25));
+
+    // A steer consumed by another extension (e.g. pi-btw) never sets pending messages.
+    h.setPending(false);
+    h.emit("input", { text: "/btw quick question", source: "interactive", streamingBehavior: "steer" });
+    await new Promise((r) => setTimeout(r, 25));
+
+    let settled = false;
+    void fg.pending.then(() => {
+      settled = true;
+    });
+    await tick();
+    expect(settled).toBe(false);
+
+    fg.finish();
+    const result = await fg.pending;
+    expect(result.details.status).toBe("completed");
+    await h.emit("session_shutdown");
+  });
+});
+
+describe("notification renderer", () => {
+  it("aligns with outputPad and wraps expanded previews", () => {
+    const idTheme = { fg: (_c: string, t: string) => t, bg: (_c: string, t: string) => t, bold: (t: string) => t } as any;
+    const msg = {
+      role: "custom" as const,
+      customType: "subagent-notification",
+      content: "done",
+      display: true,
+      timestamp: 0,
+      details: {
+        line: "",
+        id: "abc12345",
+        agentId: "abc12345",
+        description: "audit api",
+        status: "completed" as const,
+        toolUses: 3,
+        durationMs: 12_000,
+        resultPreview: "Line one\nLine two",
+      },
+    };
+    const collapsed = renderSubagentNotification(
+      msg,
+      { expanded: false, outputPad: 1, keyText: () => "ctrl+o", keyHint: () => "ctrl+o" },
+      idTheme,
+    )!.render(100);
+    expect(collapsed[0]).toBe(" ✓ Subagent audit api · abc12345");
+    expect(collapsed[1]).toBe("   ⎿ Done · 3 tool uses · 12s · ctrl+o to expand");
+
+    const expanded = renderSubagentNotification(
+      msg,
+      { expanded: true, outputPad: 1, keyText: () => "ctrl+o", keyHint: () => "ctrl+o" },
+      idTheme,
+    )!.render(100);
+    expect(expanded.join("\n")).toContain("Line one");
+    expect(expanded.join("\n")).toContain("Line two");
   });
 });
 

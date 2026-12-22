@@ -37,6 +37,7 @@ The agent chooses the mode for each call:
 
 - **Foreground** (default): the call waits for the subagent and returns its final answer.
   The tool result shows live progress, and pressing Esc aborts the subagent along with the turn.
+  If you send a steering message (Enter) while the parent is waiting, the subagent automatically moves to the background without losing progress so the parent can reply right away; `Alt+Enter` follow-ups stay queued until it finishes.
 - **Background**: the call returns the id immediately, so the agent can keep working and you can keep talking to it.
   The widget above the editor shows each subagent's progress and final status until its result is delivered.
   Results arrive together at the end of the current turn, after tool results, or as a follow-up if the parent is idle.

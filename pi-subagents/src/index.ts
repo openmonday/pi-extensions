@@ -5,35 +5,61 @@
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { getKeybindings, matchesKey, Text, type TUI } from "@earendil-works/pi-tui";
+import { getKeybindings, matchesKey, type TUI } from "@earendil-works/pi-tui";
 import { createChildSession } from "#src/child-session";
-import { type AgentDetails, progressLine, summaryLine } from "#src/format";
+import { progressLine } from "#src/format";
 import { SubagentManager } from "#src/manager";
 import { CompletionNotifier, NOTIFICATION_TYPE } from "#src/notifier";
 import { createGetResultTool, createSteerTool, createSubagentTool } from "#src/tools";
+import { type NotificationDetails, renderSubagentNotification, SubagentWidget } from "#src/ui";
 
 const WIDGET_KEY = "subagents";
+const STEER_CONFIRM_WINDOW_MS = 500;
+const STEER_POLL_MS = 10;
 
 export default function (pi: ExtensionAPI) {
   let context: ExtensionContext | undefined;
   let parentSignal: AbortSignal | undefined;
   let unsubscribeInput: (() => void) | undefined;
   let tui: TUI | undefined;
+  let widgetMounted = false;
+  let cancelPendingYield: (() => void) | undefined;
 
   const notifier = new CompletionNotifier((message, options) => pi.sendMessage(message, options));
+
+  const visibleBackgroundAgents = () => manager.list().filter((a) => a.background && !a.delivered);
 
   // A finished child stays visible until the report or an explicit result replaces it.
   const refreshWidget = () => {
     if (!context) return;
-    const lines = manager.list().filter((a) => a.background && !a.delivered).map(progressLine);
-    if (!lines.length || context.mode !== "tui") {
-      tui = undefined;
-      context.ui.setWidget(WIDGET_KEY, lines.length ? lines : undefined);
+    const agents = visibleBackgroundAgents();
+    if (!agents.length) {
+      if (widgetMounted || tui) {
+        widgetMounted = false;
+        tui = undefined;
+        context.ui.setWidget(WIDGET_KEY, undefined);
+      }
       return;
     }
-    context.ui.setWidget(WIDGET_KEY, (screen) => {
+    if (context.mode !== "tui") {
+      widgetMounted = true;
+      tui = undefined;
+      context.ui.setWidget(WIDGET_KEY, agents.map(progressLine));
+      return;
+    }
+    if (widgetMounted && tui) {
+      tui.requestRender();
+      return;
+    }
+    widgetMounted = true;
+    context.ui.setWidget(WIDGET_KEY, (screen, theme) => {
       tui = screen;
-      return new Text(lines.join("\n"), 1, 0);
+      return new SubagentWidget(
+        screen,
+        theme,
+        visibleBackgroundAgents,
+        () => context?.isIdle() ?? false,
+      );
     });
   };
 
@@ -43,15 +69,55 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool(createGetResultTool(manager));
   pi.registerTool(createSteerTool(manager));
 
-  pi.registerMessageRenderer(NOTIFICATION_TYPE, (message, { expanded }, theme) => {
-    const d = message.details as (AgentDetails & { id: string; resultPreview?: string }) | undefined;
-    const ok = d?.status === "completed";
-    const dot = theme.fg(ok ? "success" : d?.status === "stopped" ? "warning" : "error", "●");
-    const head = `${dot} ${theme.bold("Subagent")}${theme.fg("muted", `(${d?.description ?? ""})`)} ${theme.fg("dim", d?.id ?? "")}`;
-    const summary = d?.status ? summaryLine(d) : "finished";
-    let out = `${head}\n${theme.fg("dim", "  ⎿  ")}${theme.fg("muted", summary)}`;
-    if (expanded && d?.resultPreview) out += `\n${d.resultPreview.split("\n").map((l) => `     ${l}`).join("\n")}`;
-    return new Text(out, 0, 0);
+  pi.registerMessageRenderer<NotificationDetails>(NOTIFICATION_TYPE, renderSubagentNotification);
+
+  // When the user submits a steering message (Enter) while the parent is blocked on
+  // a foreground subagent wait, confirm the message landed in Pi's steering queue
+  // (ignoring inputs consumed with { action: "handled" } by other extensions such as
+  // pi-btw), then move the awaited subagent(s) to the background so the parent can
+  // respond immediately without aborting the child work.
+  const scheduleYieldForSteer = (ctx: ExtensionContext) => {
+    if (!manager.hasWaiters()) return;
+    cancelPendingYield?.();
+    const alreadyPending = ctx.hasPendingMessages?.() ?? false;
+    const startedAt = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancelled = false;
+    const stop = () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+      if (cancelPendingYield === stop) cancelPendingYield = undefined;
+    };
+    cancelPendingYield = stop;
+
+    const check = () => {
+      timer = undefined;
+      if (cancelled || !manager.hasWaiters()) {
+        stop();
+        return;
+      }
+      if (alreadyPending || ctx.hasPendingMessages?.() === true) {
+        stop();
+        manager.yieldWaiters();
+        return;
+      }
+      if (Date.now() - startedAt >= STEER_CONFIRM_WINDOW_MS) {
+        stop();
+        return;
+      }
+      timer = setTimeout(check, STEER_POLL_MS);
+      timer.unref?.();
+    };
+
+    timer = setTimeout(check, 0);
+    timer.unref?.();
+  };
+
+  pi.on("input", (event, ctx) => {
+    if (event.streamingBehavior === "steer" && manager.hasWaiters()) {
+      scheduleYieldForSteer(ctx);
+    }
   });
 
   // Background tools have already returned when Esc arrives. Track the current
@@ -67,19 +133,24 @@ export default function (pi: ExtensionAPI) {
     parentSignal = ctx.signal;
     if (parentSignal?.aborted) interrupt();
     else parentSignal?.addEventListener("abort", interrupt, { once: true });
+    refreshWidget();
   });
   pi.on("turn_end", (event) => {
     if (!parentSignal?.aborted) return notifier.turnEnded(event);
   });
   pi.on("agent_settled", (event) => {
+    cancelPendingYield?.();
     const aborted = event.aborted || parentSignal?.aborted === true;
     detachSignal();
     if (aborted) interrupt(); // Also covers cancellation between retries.
     notifier.parentSettled(aborted);
+    refreshWidget();
   });
 
   pi.on("session_start", (_event, ctx) => {
     context = ctx.hasUI ? ctx : undefined;
+    widgetMounted = false;
+    tui = undefined;
     unsubscribeInput?.();
     if (!ctx.hasUI || ctx.mode !== "tui") return;
     // When only children are running Pi has no parent signal. Leave the normal
@@ -97,6 +168,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   const teardown = async () => {
+    cancelPendingYield?.();
     detachSignal();
     notifier.reset();
     await manager.disposeAll();
@@ -106,6 +178,8 @@ export default function (pi: ExtensionAPI) {
     unsubscribeInput?.();
     unsubscribeInput = undefined;
     await teardown();
+    widgetMounted = false;
+    tui = undefined;
     context = undefined;
   });
 }

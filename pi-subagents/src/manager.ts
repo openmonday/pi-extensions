@@ -19,12 +19,34 @@ export interface SpawnOptions {
 
 export class SubagentManager {
   private readonly agents = new Map<string, Subagent>();
+  private readonly waiters = new Set<() => void>();
 
   /** Called whenever any agent is added or changes state. */
   constructor(
     private readonly onChange: () => void = () => {},
     private readonly onFinished: (agent: Subagent) => void = () => {},
   ) {}
+
+  /** Register a foreground waiter that should yield if the user steers the parent. */
+  registerWaiter(onYield: () => void): () => void {
+    this.waiters.add(onYield);
+    return () => {
+      this.waiters.delete(onYield);
+    };
+  }
+
+  hasWaiters(): boolean {
+    return this.waiters.size > 0;
+  }
+
+  /** Gracefully release all active foreground waits so the parent can answer the user. */
+  yieldWaiters(): number {
+    if (this.waiters.size === 0) return 0;
+    const active = [...this.waiters];
+    this.waiters.clear();
+    for (const fn of active) fn();
+    return active.length;
+  }
 
   spawn(opts: SpawnOptions): Subagent {
     const agent = new Subagent({ id: randomUUID().slice(0, 8), ...opts });

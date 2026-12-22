@@ -2,15 +2,16 @@
  * tools.ts — the subagent, get_subagent_result and steer_subagent tools.
  */
 
-import type { AgentToolResult, ExtensionToolContext, Theme } from "@earendil-works/pi-coding-agent";
+import type { AgentToolResult, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { createChildSession } from "#src/child-session";
-import { type AgentDetails, agentDetails, formatReport, summaryLine } from "#src/format";
+import { type AgentDetails, agentDetails, formatReport } from "#src/format";
 import type { SubagentManager } from "#src/manager";
 import { isThinkingLevel, resolveModel, THINKING_LEVELS } from "#src/model";
 import type { SessionFactory, Subagent } from "#src/subagent";
+import { renderStandaloneResult } from "#src/ui";
 
 export type Details = Partial<AgentDetails>;
 
@@ -24,8 +25,14 @@ export type ChildSessionFactory = (ctx: ExtensionToolContext) => SessionFactory;
 
 const defaultFactory: ChildSessionFactory = (ctx) => (opts) => createChildSession(ctx, opts);
 
-/** Await the agent while streaming progress; Esc (signal) aborts the child. */
+/**
+ * Await the agent while streaming progress.
+ * - Esc (`signal`) aborts the child.
+ * - User steering (`manager.yieldWaiters()`) gracefully moves the child to the
+ *   background without interrupting it so the parent can respond immediately.
+ */
 async function runForeground(
+  manager: SubagentManager,
   agent: Subagent,
   signal: AbortSignal | undefined,
   onUpdate: ((r: AgentToolResult<Details>) => void) | undefined,
@@ -33,31 +40,36 @@ async function runForeground(
   const onAbort = () => agent.abort();
   if (signal?.aborted) agent.abort();
   signal?.addEventListener("abort", onAbort, { once: true });
+
+  let yielded = false;
+  let resolveYield!: () => void;
+  const yieldPromise = new Promise<void>((resolve) => {
+    resolveYield = resolve;
+  });
+  const unregisterWaiter = manager.registerWaiter(() => {
+    if (!agent.isRunning) return;
+    yielded = true;
+    resolveYield();
+  });
+
   const update = () => onUpdate?.(text("Running…", agentDetails(agent)));
   const unsubscribe = agent.onChange(update);
   update();
   try {
-    await agent.done;
+    await Promise.race([agent.done, yieldPromise]);
   } finally {
+    unregisterWaiter();
     unsubscribe();
     signal?.removeEventListener("abort", onAbort);
   }
+
+  if (yielded && agent.isRunning) {
+    agent.moveToBackground("user_message");
+    return text(formatReport(agent, { yieldedForUser: true }), agentDetails(agent, true));
+  }
+
   agent.markDelivered();
   return text(formatReport(agent), agentDetails(agent));
-}
-
-const RESULT_GUTTER = "  ⎿  ";
-
-/** Claude Code style: `  ⎿  Done (3 tool uses · 12s)`; expanded adds the report below. */
-function renderResult(result: AgentToolResult<unknown>, expanded: boolean, theme: Theme) {
-  const body = result.content[0]?.type === "text" ? result.content[0].text : "";
-  const d = result.details as Details | undefined;
-  if (!d?.status) return new Text(`${theme.fg("dim", RESULT_GUTTER)}${body}`, 0, 0);
-  const color = d.status === "error" ? "error" : d.status === "stopped" ? "warning" : "muted";
-  const head = theme.fg("dim", RESULT_GUTTER) + theme.fg(color, summaryLine(d as AgentDetails));
-  if (!expanded || d.status === "running") return new Text(head, 0, 0);
-  const indented = body.split("\n").map((l) => `     ${l}`).join("\n");
-  return new Text(`${head}\n${indented}`, 0, 0);
 }
 
 export function createSubagentTool(manager: SubagentManager, factory: ChildSessionFactory = defaultFactory) {
@@ -67,7 +79,8 @@ export function createSubagentTool(manager: SubagentManager, factory: ChildSessi
     promptSnippet: "Delegate a task to a subagent; run several in parallel in the background.",
     description:
       "Run a task in a subagent with its own fresh session (or, with inherit_context, a fork of this conversation). " +
-      "By default the call blocks until the subagent finishes and returns its final answer. " +
+      "By default the call blocks until the subagent finishes and returns its final answer " +
+      "(if the user sends a message while waiting, the subagent automatically moves to the background so you can reply right away). " +
       "With run_in_background: true it returns an id immediately and the result arrives later as a notification, " +
       "so you can keep working or talking to the user; use get_subagent_result to check on it. " +
       "Use resume with an id to continue a finished subagent with its context intact.",
@@ -89,12 +102,17 @@ export function createSubagentTool(manager: SubagentManager, factory: ChildSessi
 
     renderCall(args, theme) {
       const label = args.resume ? `resume ${args.resume}` : (args.description ?? "");
-      const bg = args.run_in_background ? theme.fg("dim", " · background") : "";
-      return new Text(`${theme.bold("Subagent")}${theme.fg("muted", `(${label})`)}${bg}`, 0, 0);
+      const badges = [
+        args.run_in_background ? "background" : "",
+        args.model ? args.model : "",
+        args.inherit_context ? "forked" : "",
+      ].filter(Boolean);
+      const detail = badges.length > 0 ? theme.fg("dim", ` (${badges.join(" · ")})`) : "";
+      return new Text(`${theme.bold(theme.fg("toolTitle", "Subagent"))} ${theme.fg("muted", label)}${detail}`, 0, 0);
     },
 
     renderResult(result, { expanded }, theme) {
-      return renderResult(result, expanded, theme);
+      return renderStandaloneResult(result, expanded, theme);
     },
 
     async execute(_toolCallId, params, signal, onUpdate, ctx) {
@@ -133,7 +151,7 @@ export function createSubagentTool(manager: SubagentManager, factory: ChildSessi
           agentDetails(agent, true),
         );
       }
-      return runForeground(agent, signal, onUpdate);
+      return runForeground(manager, agent, signal, onUpdate);
     },
   });
 }
@@ -143,7 +161,7 @@ export function createGetResultTool(manager: SubagentManager) {
     name: "get_subagent_result",
     label: "Subagent result",
     description:
-      "Check a subagent's status and result. Returns immediately by default; set wait: true to block until it finishes (up to timeout_seconds).",
+      "Check a subagent's status and result. Returns immediately by default; set wait: true to block until it finishes (up to timeout_seconds, or earlier if the user sends a message).",
     parameters: Type.Object({
       id: Type.String({ description: "The subagent id." }),
       wait: Type.Optional(Type.Boolean({ description: "Block until the subagent finishes. Default false." })),
@@ -153,30 +171,53 @@ export function createGetResultTool(manager: SubagentManager) {
     }),
 
     renderCall(args, theme) {
-      return new Text(`${theme.bold("Subagent result")}${theme.fg("muted", `(${args.id ?? ""})`)}`, 0, 0);
+      const wait = args.wait ? theme.fg("dim", " (wait)") : "";
+      return new Text(
+        `${theme.bold(theme.fg("toolTitle", "Subagent Result"))} ${theme.fg("muted", args.id ?? "")}${wait}`,
+        0,
+        0,
+      );
     },
 
     renderResult(result, { expanded }, theme) {
-      return renderResult(result, expanded, theme);
+      return renderStandaloneResult(result, expanded, theme);
     },
 
-    async execute(_toolCallId, params, signal) {
+    async execute(_toolCallId, params, signal, onUpdate) {
       const agent = manager.get(params.id);
       if (!agent) return text(`No subagent with id "${params.id}" in this session.`);
+      let yielded = false;
       if (params.wait && agent.isRunning) {
-        await waitFor(agent.done, (params.timeout_seconds ?? 300) * 1000, signal);
+        const update = () => onUpdate?.(text("Running…", agentDetails(agent)));
+        const unsubscribe = agent.onChange(update);
+        update();
+        try {
+          yielded = await waitFor(manager, agent.done, (params.timeout_seconds ?? 300) * 1000, signal);
+        } finally {
+          unsubscribe();
+        }
       }
       if (!agent.isRunning) agent.markDelivered();
-      return text(formatReport(agent), agentDetails(agent));
+      return text(formatReport(agent, { yieldedForUser: yielded && agent.isRunning }), agentDetails(agent));
     },
   });
 }
 
-/** Resolve when `promise` settles, the timeout elapses, or the signal aborts. */
-async function waitFor(promise: Promise<void>, ms: number, signal: AbortSignal | undefined): Promise<void> {
-  if (signal?.aborted) return;
+/**
+ * Resolve when `promise` settles, the timeout elapses, the signal aborts, or the user steers.
+ * Returns `true` when interrupted specifically by a user steer.
+ */
+async function waitFor(
+  manager: SubagentManager,
+  promise: Promise<void>,
+  ms: number,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  if (signal?.aborted) return false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;
+  let unregisterWaiter: (() => void) | undefined;
+  let yielded = false;
   try {
     await Promise.race([
       promise,
@@ -184,12 +225,18 @@ async function waitFor(promise: Promise<void>, ms: number, signal: AbortSignal |
         timer = setTimeout(resolve, ms);
         onAbort = resolve;
         signal?.addEventListener("abort", onAbort, { once: true });
+        unregisterWaiter = manager.registerWaiter(() => {
+          yielded = true;
+          resolve();
+        });
       }),
     ]);
   } finally {
     clearTimeout(timer);
     if (onAbort) signal?.removeEventListener("abort", onAbort);
+    unregisterWaiter?.();
   }
+  return yielded;
 }
 
 export function createSteerTool(manager: SubagentManager) {
@@ -201,6 +248,17 @@ export function createSteerTool(manager: SubagentManager) {
       id: Type.String({ description: "The subagent id." }),
       message: Type.String({ description: "The message to deliver." }),
     }),
+
+    renderCall(args, theme) {
+      const preview = args.message ? args.message.replace(/\s+/g, " ").trim().slice(0, 60) : "";
+      const msg = preview ? theme.fg("dim", ` · ${preview}${args.message && args.message.length > 60 ? "…" : ""}`) : "";
+      return new Text(
+        `${theme.bold(theme.fg("toolTitle", "Steer Subagent"))} ${theme.fg("muted", args.id ?? "")}${msg}`,
+        0,
+        0,
+      );
+    },
+
     async execute(_toolCallId, params) {
       const agent = manager.get(params.id);
       if (!agent) return text(`No subagent with id "${params.id}" in this session.`);
