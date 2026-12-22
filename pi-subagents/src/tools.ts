@@ -398,7 +398,7 @@ export function createSteerTool(manager: SubagentManager) {
 
 const ParticipantSchema = Type.Object({
   name: Type.String({
-    description: 'Short unique handle used for @mentions (letters, digits, "_", "-").',
+    description: 'Short unique handle used for @mentions (letters, digits, "_", "-"), e.g. "coder" or "reviewer".',
   }),
   role: Type.String({
     description: "Free-form responsibility injected into this participant's room prompt.",
