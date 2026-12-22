@@ -1,0 +1,23 @@
+{
+  "name": "pi-image",
+  "version": "0.1.0",
+  "description": "Image generation tool (generate_image) and image provider registration for Pi",
+  "type": "module",
+  "keywords": [
+    "pi-package",
+    "image",
+    "generate-image"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "scripts": {
+    "test": "node --test test/*.mjs"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  }
+}

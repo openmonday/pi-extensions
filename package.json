@@ -17,6 +17,7 @@
     "pi-commands",
     "pi-relay",
     "pi-ui",
+    "pi-image",
     "pi-modes"
   ],
   "pi": {
@@ -31,6 +32,7 @@
       "./pi-commands/src/index.ts",
       "./pi-relay/src/index.ts",
       "./pi-ui/src/index.ts",
+      "./pi-image/src/index.ts",
       "./pi-modes/src/index.ts"
     ]
   }
