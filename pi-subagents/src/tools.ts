@@ -398,11 +398,10 @@ export function createSteerTool(manager: SubagentManager) {
 
 const ParticipantSchema = Type.Object({
   name: Type.String({
-    description: 'Short unique handle used for @mentions (letters, digits, "_", "-"), e.g. "coder", "architect", or "reviewer".',
+    description: 'Short unique handle used for @mentions (letters, digits, "_", "-").',
   }),
   role: Type.String({
-    description:
-      "Free-form responsibility injected into this participant's room prompt (not a fixed enum), e.g. implementer (edits code & runs tests), critical code reviewer, architect, or security auditor.",
+    description: "Free-form responsibility injected into this participant's room prompt.",
   }),
   mode: Type.Optional(
     Type.String({ description: "Optional mode preset name (reuses configured model, thinking, prompt, and tools)." }),
@@ -428,13 +427,12 @@ export function createDiscussTool(
     name: "discuss",
     label: "Discuss",
     promptSnippet:
-      "Run 2+ subagents in a shared room for design debates or implementer-plus-reviewer coding loops until consensus.",
+      "Collaborate across multiple subagents in a shared room for design debates or coding-and-review loops until consensus.",
     description:
-      "Start a multi-subagent collaboration room where 2 or more named subagents (often different models or modes) " +
-      "work together on a shared board via `post_room` until they reach consensus, escalate a decision, or hit max_rounds. " +
-      "Supports both design/planning debates (e.g. read-only `plan` mode) and hands-on coding + review loops " +
-      "(e.g. one implementer in `code` mode editing files & running tests, paired with a reviewer in `plan` mode inspecting changes and requesting fixes until approved). " +
-      "Only the agreed outcome and a concise log are returned to keep your context clean; the first participant starts the loop.",
+      "Start a multi-subagent collaboration room where named subagents (optionally with different models, modes, or tool sets) " +
+      "iterate on a shared board via `post_room` until they reach consensus, escalate a decision, or hit max_rounds. " +
+      "Works for both read-only planning/design debates and hands-on coding plus review loops. " +
+      "Returns the agreed outcome and a concise log; the first participant starts.",
     renderShell: "self",
     parameters: Type.Object({
       description: Type.String({ description: "Short topic title shown in the UI." }),
