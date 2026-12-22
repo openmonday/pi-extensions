@@ -2,9 +2,8 @@
  * Prompt layer: `❯ ` prefix with a two column hanging indent, installed through the public
  * extension API.
  *
- * - `ctx.ui.setEditorComponent()` wraps whatever editor is already installed (pi-trans and
- *   friends), so the factory chain keeps working. The wrapper is tagged with
- *   `Symbol.for("pi:wrapped-editor-factory")` so other extensions can walk the chain.
+ * `ctx.ui.setEditorComponent()` wraps whatever editor factory is already installed and decorates
+ * the returned editor instance, so extensions compose in any load order using Pi's public API.
  */
 
 import {
@@ -22,9 +21,6 @@ import {
 /** `❯ ` is two columns: glyph plus space. */
 export const PROMPT_PREFIX = "❯ ";
 export const PROMPT_COLUMNS = 2;
-
-/** Marker other extensions use to find the factory this one wrapped. */
-const WRAPPED_EDITOR_FACTORY = Symbol.for("pi:wrapped-editor-factory");
 
 export type EditorFactory = (tui: TUI, theme: EditorTheme, keybindings: KeybindingsManager) => EditorComponent;
 
@@ -133,9 +129,11 @@ export function indentContinuationLine(line: string): string {
 	return applyLinePrefix(line, " ".repeat(PROMPT_COLUMNS));
 }
 
-const DECORATED = Symbol.for("pi-ui:prompt-editor-decorated");
-// Let pi-trans attach/detach its base independently of extension load order.
-const WITH_BASE = Symbol.for("pi-ui:with-base-editor");
+const DECORATED = Symbol("pi-ui:prompt-editor-decorated");
+const installedByCtx = new WeakMap<
+	object,
+	{ factory: EditorFactory; base: EditorFactory | undefined; active: boolean }
+>();
 
 /** Reserve the gutter before Pi lays out text, cursor, mouse targets and autocomplete. */
 export function decorateEditor<T extends EditorComponent>(editor: T, enabled = true): T {
@@ -155,7 +153,7 @@ export function decorateEditor<T extends EditorComponent>(editor: T, enabled = t
 		if (width < 2 * PROMPT_COLUMNS + 1 || lines.length < 3) return lines;
 		const first = lines[1]!;
 		// Replace only native padding, never the draft's own leading whitespace. All
-		// continuation rows already align, and the translation border stays untouched.
+		// continuation rows already align, and the top border stays untouched.
 		const gutter = Math.max(0, Math.min(target.getPaddingX?.() ?? 0, Math.floor((width - 1) / 2)) - PROMPT_COLUMNS);
 		const prefixed = first.startsWith(" ".repeat(gutter + PROMPT_COLUMNS))
 			? first.slice(0, gutter) + PROMPT_PREFIX + first.slice(gutter + PROMPT_COLUMNS)
@@ -171,34 +169,37 @@ export function decorateEditor<T extends EditorComponent>(editor: T, enabled = t
 
 /** Factory for the wrapped editor; exported so tests can drive it directly. */
 export function createEditorFactory(base: EditorFactory | undefined, enabled = true): EditorFactory {
-	const factory: EditorFactory = (tui, theme, keybindings) => {
+	return (tui, theme, keybindings) => {
 		const editor = base
 			? base(tui, theme, keybindings)
 			: new CustomEditor(tui, theme, keybindings as never, { embedWorkingStatus: true });
 		return decorateEditor(editor as EditorComponent, enabled) as EditorComponent;
 	};
-	return Object.assign(factory, {
-		[WRAPPED_EDITOR_FACTORY]: base,
-		[WITH_BASE]: (next?: EditorFactory) => createEditorFactory(next, enabled),
-	});
 }
-
-type PromptFactory = EditorFactory & {
-	[WRAPPED_EDITOR_FACTORY]?: EditorFactory;
-	[WITH_BASE]?: (next?: EditorFactory) => EditorFactory;
-};
 
 export function installPromptEditor(ctx: ExtensionContext, enabled = true): void {
 	if (!enabled || !ctx?.hasUI || typeof ctx.ui?.setEditorComponent !== "function") return;
-	const current = ctx.ui.getEditorComponent?.() as PromptFactory | undefined;
-	if (!current?.[WITH_BASE]) ctx.ui.setEditorComponent(createEditorFactory(current));
+	const existing = installedByCtx.get(ctx.ui);
+	const current = ctx.ui.getEditorComponent?.() as EditorFactory | undefined;
+	if (existing?.active && current === existing.factory) return;
+	const record = { factory: undefined as unknown as EditorFactory, base: current, active: true };
+	record.factory = (tui, theme, keybindings) => {
+		const editor = record.base
+			? record.base(tui, theme, keybindings)
+			: new CustomEditor(tui, theme, keybindings as never, { embedWorkingStatus: true });
+		return record.active ? (decorateEditor(editor as EditorComponent, true) as EditorComponent) : editor;
+	};
+	installedByCtx.set(ctx.ui, record);
+	ctx.ui.setEditorComponent(record.factory);
 }
 
-/** Give the slot back, unless another extension has wrapped us in the meantime. */
+/** Revoke this wrapper and restore the previous factory if still outermost. */
 export function removePromptEditor(ctx: ExtensionContext): void {
 	if (!ctx?.hasUI || typeof ctx.ui?.setEditorComponent !== "function") return;
-	const current = ctx.ui.getEditorComponent?.() as PromptFactory | undefined;
-	if (current?.[WITH_BASE]) ctx.ui.setEditorComponent(current[WRAPPED_EDITOR_FACTORY]);
+	const existing = installedByCtx.get(ctx.ui);
+	if (!existing) return;
+	existing.active = false;
+	installedByCtx.delete(ctx.ui);
+	const current = ctx.ui.getEditorComponent?.() as EditorFactory | undefined;
+	if (current === existing.factory) ctx.ui.setEditorComponent(existing.base);
 }
-
-export { WRAPPED_EDITOR_FACTORY };

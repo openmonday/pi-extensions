@@ -32,14 +32,11 @@ import {
 
 type MouseDispatchResult = ReturnType<Container["handleMouse"]>;
 import {
-	ASK_USER_TOOL_NAMES,
 	CODEMODE_TOOL_NAME,
 	SHELL_TOOL_NAMES,
-	SUBAGENT_TOOL_NAMES,
 	type ToolStatus,
 	failureSummaryText,
 	formatToolDuration,
-	humanizeToolLabel,
 	oneLine,
 	outputLineCount,
 	renderToolTitle,
@@ -191,28 +188,8 @@ function collapsedTail(tool: ToolLike, status: ToolStatus, theme: Theme): { text
 			const lines = outputLineCount(textFromResult(result));
 			if (lines > 0) parts.push(`${lines} ${lines === 1 ? "line" : "lines"}`);
 		}
-		if (SUBAGENT_TOOL_NAMES.has(lower)) {
-			const details = result?.details as
-				| { activity?: unknown; activityTarget?: unknown; toolUses?: unknown; durationMs?: unknown }
-				| undefined;
-			if (typeof details?.activity === "string" && details.activity.trim()) {
-				const label = humanizeToolLabel(details.activity.trim());
-				const target =
-					typeof details.activityTarget === "string" && details.activityTarget.trim()
-						? ` ${oneLine(details.activityTarget, 28)}`
-						: "";
-				parts.push(`${label}${target}…`);
-			}
-			if (typeof details?.toolUses === "number" && details.toolUses > 0) {
-				parts.push(`${details.toolUses} tool use${details.toolUses === 1 ? "" : "s"}`);
-			}
-			if (typeof details?.durationMs === "number" && details.durationMs >= 1000) {
-				parts.push(formatToolDuration(details.durationMs));
-			}
-		}
 	} else if (status === "error" || status === "halted") {
-		const details = SUBAGENT_TOOL_NAMES.has(lower) ? result?.details as { status?: unknown; error?: unknown } : undefined;
-		const summary = details?.status === "stopped" ? "Stopped" : details?.error || failureSummaryText(textFromResult(result));
+		const summary = failureSummaryText(textFromResult(result));
 		parts.push(oneLine(summary, 44));
 		color = status === "error" ? "error" : "dim";
 	} else if (result) {
@@ -236,44 +213,11 @@ function collapsedTail(tool: ToolLike, status: ToolStatus, theme: Theme): { text
 					parts.push(`${count} ${count === 1 ? sing : plur}`);
 				}
 			}
-		} else if (ASK_USER_TOOL_NAMES.has(lower)) {
-			const details = result.details as { answers?: Array<{ answer?: unknown; selected?: unknown }>; questions?: Array<{ options?: Array<{ label?: unknown }> }> } | undefined;
-			const first = details?.answers?.[0];
-			if (first) {
-				const opts = details?.questions?.[0]?.options ?? [];
-				const ans = Array.isArray(first.selected)
-					? first.selected
-							.map((v) => (typeof v === "number" ? String(opts[v]?.label ?? "") : String(v ?? "")))
-							.filter(Boolean)
-							.join(", ")
-					: String(first.answer ?? "").trim();
-				if (ans) parts.push(`→ ${oneLine(ans, 36)}`);
-			}
 		} else if (lower === CODEMODE_TOOL_NAME) {
 			const calls = Array.isArray((result.details as { calls?: unknown[] } | undefined)?.calls)
 				? ((result.details as { calls: unknown[] }).calls.length)
 				: 0;
 			if (calls > 0) parts.push(`${calls} call${calls === 1 ? "" : "s"}`);
-		} else if (SUBAGENT_TOOL_NAMES.has(lower)) {
-			const d = result.details as
-				| { toolUses?: unknown; agentId?: unknown; activity?: unknown; activityTarget?: unknown; backgroundReason?: unknown }
-				| undefined;
-			if (status === "launched") {
-				const kind = d?.backgroundReason === "user_message" ? "moved to background" : "background";
-				parts.push(d?.agentId ? `${kind} · ${d.agentId}` : kind);
-			} else if (status === "active") {
-				const active =
-					typeof d?.activity === "string" && d.activity.trim()
-						? `${humanizeToolLabel(d.activity.trim())}${
-								typeof d.activityTarget === "string" && d.activityTarget.trim()
-									? ` ${oneLine(d.activityTarget, 24)}`
-									: ""
-							}`
-						: "";
-				parts.push(active ? `Still running · ${active}` : "Still running");
-			} else if (typeof d?.toolUses === "number" && d.toolUses > 0) {
-				parts.push(`${d.toolUses} tool use${d.toolUses === 1 ? "" : "s"}`);
-			}
 		}
 
 		const ms = result.durationMs;

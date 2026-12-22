@@ -101,3 +101,25 @@ test("a duplicate Enter right after an auto-advance is ignored, not used to answ
   const res = await run(keys);
   assert.equal((res.content[0] as any).text, "User answers:\n1. DB: SQLite (recommended)\n2. Extras: B\n3. Name: Other: x");
 });
+
+test("self-shell renderCall and renderResult render a clean Q&A tree", () => {
+  assert.equal(askUserTool.renderShell, "self");
+  const callLines = askUserTool.renderCall!(params as any, theme, { isPartial: false, outputPad: 1 } as any).render(80);
+  assert.match(callLines[0]!, /✓ Ask User \(\+3\)/);
+  const resLines = askUserTool.renderResult!(
+    {
+      content: [{ type: "text", text: "ok" }],
+      details: {
+        questions: [
+          { title: "Auth", question: "Auth method?", options: [{ label: "OAuth" }, { label: "API key" }], multiSelect: false, allowOther: true },
+        ],
+        answers: [{ selected: [0] }],
+        cancelled: false,
+      },
+    } as any,
+    { expanded: false, isPartial: false },
+    theme,
+    { outputPad: 1 } as any,
+  ).render(80);
+  assert.match(resLines.join("\n"), /└ Auth → OAuth/);
+});

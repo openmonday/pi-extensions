@@ -1,8 +1,23 @@
-import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
+import type { ExtensionAPI, Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { type Component, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type, type Static } from "typebox";
 import { AskComponent, type AskResult } from "./component.ts";
 import { answerLabels, formatAnswers, normalize, type Answer, type Question } from "./state.ts";
+
+function viewportWidth(width: number): number {
+  return Math.max(1, Math.min(width, Math.max(Math.floor(width * 0.88), width - 12)));
+}
+
+function oneLine(value: string, max: number): string {
+  const clean = value.replace(/\s+/g, " ").trim();
+  return visibleWidth(clean) <= max ? clean : truncateToWidth(clean, Math.max(1, max), "…");
+}
+
+function safeTheme(theme: Theme | undefined): Theme {
+  if (theme) return theme;
+  const id = (_c: string, text: string) => text;
+  return { fg: id, bg: id, bold: (t: string) => t } as unknown as Theme;
+}
 
 const OptionSchema = Type.Object({
   label: Type.String({ description: "Short answer text." }),
@@ -43,6 +58,7 @@ export const askUserTool: ToolDefinition<typeof Params, AskDetails> = {
   promptSnippet: "Ask the user batched multiple-choice questions with a recommended answer preselected.",
   parameters: Params,
   executionMode: "sequential",
+  renderShell: "self",
 
   async execute(_toolCallId: string, params: Static<typeof Params>, _signal, _onUpdate, ctx) {
     const questions = normalize(params.questions);
@@ -65,28 +81,80 @@ export const askUserTool: ToolDefinition<typeof Params, AskDetails> = {
     return result(formatAnswers(questions, answers), { questions, answers, cancelled: false });
   },
 
-  // Claude Code style; pi-ui replaces these with its own Q&A tree when loaded.
-  renderCall(args, theme) {
+  renderCall(args, rawTheme, context): Component {
+    const theme = safeTheme(rawTheme);
     const qs = Array.isArray(args.questions) ? args.questions : [];
-    const titles = qs.map((q) => q.title).filter(Boolean).join(", ");
-    const label = titles || `${qs.length} question${qs.length === 1 ? "" : "s"}`;
-    return new Text(theme.bold("Ask User") + theme.fg("muted", `(${label})`), 0, 0);
+    const pad = " ".repeat(Math.max(0, context?.outputPad ?? 1));
+    const isPending = context?.isPartial ?? false;
+    const icon = isPending
+      ? theme.fg("accent", "●")
+      : context?.isError
+        ? theme.fg("error", "✗")
+        : theme.fg("success", "✓");
+    const count = qs.length > 0 ? theme.fg("dim", ` (+${qs.length})`) : "";
+    return {
+      invalidate() {},
+      render(width: number): string[] {
+        const usable = viewportWidth(Math.max(1, width));
+        return [truncateToWidth(`${pad}${icon} ${theme.bold(theme.fg("toolTitle", "Ask User"))}${count}`, usable, "…")];
+      },
+    };
   },
 
-  renderResult(res, _options, theme) {
-    const gutter = theme.fg("dim", "  ⎿  ");
+  renderResult(res, options, rawTheme, context): Component {
+    const theme = safeTheme(rawTheme);
+    const pad = " ".repeat(Math.max(0, context?.outputPad ?? 1));
     const d = res.details;
     const first = res.content[0];
-    if (!d || d.answers.length === 0) {
-      const msg = d?.cancelled && !res.isError ? "Declined" : first?.type === "text" ? first.text : "Cancelled";
-      return new Text(gutter + theme.fg(res.isError ? "error" : "warning", msg), 0, 0);
-    }
-    const rows = d.questions.map((q, i) => {
-      const labels = answerLabels(q, d.answers[i]);
-      const answer = labels.length ? theme.fg("text", labels.join(", ")) : theme.fg("dim", "(no answer)");
-      return `${i === 0 ? gutter : "     "}${theme.fg("dim", "·")} ${theme.fg("muted", q.question)} ${theme.fg("dim", "→")} ${answer}`;
-    });
-    return new Text(rows.join("\n"), 0, 0);
+
+    return {
+      invalidate() {},
+      render(width: number): string[] {
+        const usable = viewportWidth(Math.max(1, width));
+        if (options.isPartial) {
+          return [truncateToWidth(`${pad}${theme.fg("dim", "└")} ${theme.fg("muted", "Waiting for answers…")}`, usable, "…")];
+        }
+        if (!d || d.answers.length === 0) {
+          const msg = d?.cancelled && !res.isError ? "Declined" : first?.type === "text" ? first.text : "Cancelled";
+          const color = res.isError ? "error" : "dim";
+          return [truncateToWidth(`${pad}${theme.fg("dim", "└")} ${theme.fg(color, oneLine(msg, usable))}`, usable, "…")];
+        }
+        const rows: string[] = [];
+        for (let i = 0; i < d.questions.length; i++) {
+          const q = d.questions[i]!;
+          const labels = answerLabels(q, d.answers[i]);
+          const isLast = i === d.questions.length - 1;
+          const branch = isLast ? "└ " : "├ ";
+          const cont = isLast ? "  " : "│ ";
+          const answerText = labels.length ? labels.join(", ") : "(no answer)";
+          if (options.expanded) {
+            const innerWidth = Math.max(1, usable - visibleWidth(pad) - 2);
+            const qWrapped = wrapTextWithAnsi(theme.fg("muted", q.question || q.title), innerWidth);
+            for (let j = 0; j < qWrapped.length; j++) {
+              rows.push(truncateToWidth(`${pad}${theme.fg("dim", j === 0 ? branch : cont)}${qWrapped[j]!}`, usable, ""));
+            }
+            const ansWidth = Math.max(1, usable - visibleWidth(pad) - 4);
+            const aWrapped = wrapTextWithAnsi(theme.fg("text", answerText), ansWidth);
+            for (let j = 0; j < aWrapped.length; j++) {
+              const lead = j === 0 ? `${theme.fg("dim", "→ ")}` : "  ";
+              rows.push(truncateToWidth(`${pad}${theme.fg("dim", cont)}${lead}${aWrapped[j]!}`, usable, ""));
+            }
+          } else {
+            const labelText = q.title || q.question;
+            const qText = oneLine(labelText, Math.min(52, Math.max(12, Math.floor(usable * 0.45))));
+            const aText = oneLine(answerText, Math.max(12, usable - visibleWidth(pad) - visibleWidth(qText) - 8));
+            rows.push(
+              truncateToWidth(
+                `${pad}${theme.fg("dim", branch)}${theme.fg("muted", qText)}${theme.fg("dim", " → ")}${theme.fg("text", aText)}`,
+                usable,
+                "…",
+              ),
+            );
+          }
+        }
+        return rows;
+      },
+    };
   },
 };
 

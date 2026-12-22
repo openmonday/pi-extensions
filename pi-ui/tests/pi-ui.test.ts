@@ -457,11 +457,17 @@ test("decorated editor preserves pasted image paths 1:1 and aligns mouse clicks 
 	}
 });
 
-test("editor factory tags the wrapped factory for pi-trans and preserves the chain", () => {
-	const WRAPPED = Symbol.for("pi:wrapped-editor-factory");
-	const base = () => new CustomEditor({ requestRender() {} } as never, {} as never, {} as never);
+test("editor factory wraps an existing custom editor factory idempotently without private symbols", () => {
+	const baseEditor = new CustomEditor({ requestRender() {} } as never, { borderColor: (s: string) => s, selectList: {} } as never, {} as never);
+	let baseCalls = 0;
+	const base = () => {
+		baseCalls += 1;
+		return baseEditor;
+	};
 	const factory = createEditorFactory(base as never);
-	assert.equal((factory as unknown as Record<symbol, unknown>)[WRAPPED], base);
+	const wrapped = factory({ requestRender() {} } as never, {} as never, {} as never);
+	assert.equal(wrapped, baseEditor);
+	assert.equal(baseCalls, 1);
 
 	// Wrapping twice would double the prefix: idempotent through the editor marker.
 	const editor = { render: () => ["a", "  text", "b"], invalidate() {} } as never;
@@ -517,7 +523,7 @@ test("parseDiff handles Pi's numbered rows, hunks, omissions, inline spans, and 
 	);
 });
 
-test("tool cards restore 46be1b6 self-shell style across built-in, MCP, codemode, ask_user, and subagent tools", async () => {
+test("tool cards restore 46be1b6 self-shell style across built-in, MCP, codemode, and generic tools", async () => {
 	const { createToolRenderers } = await import("../src/tools.ts");
 	const resolver = createToolRenderers();
 	const theme = themeSpy();
@@ -555,7 +561,7 @@ test("tool cards restore 46be1b6 self-shell style across built-in, MCP, codemode
 	).render(80).join("\n");
 	assert.match(editResultRaw, /\x1b\[48;2;/, "diff rows carry soft tinted backgrounds");
 	const editResult = plain(editResultRaw);
-	assert.match(editResult, /⎿ \+1 -1/);
+	assert.match(editResult, /└ \+1 -1/);
 	assert.match(editResult, /12 ▌│ const a = 1;/);
 	assert.match(editResult, /12 ▌│ const a = 2;/);
 
@@ -580,7 +586,7 @@ test("tool cards restore 46be1b6 self-shell style across built-in, MCP, codemode
 			{ args: { command: "ls" }, durationMs: 1200 } as never,
 		).render(80).join("\n"),
 	);
-	assert.match(bashSettled, /⎿ 2 lines returned · 1\.2s/);
+	assert.match(bashSettled, /└ 2 lines returned · 1\.2s/);
 
 	const bashExpanded = plain(
 		bash!.renderResult!(
@@ -609,25 +615,7 @@ test("tool cards restore 46be1b6 self-shell style across built-in, MCP, codemode
 			{ args: { path: "a.ts" } } as never,
 		).render(80).join("\n"),
 	);
-	assert.match(readLines, /⎿ Read 3 lines/);
-
-	// Ask User Q&A tree.
-	const ask = resolver("ask_user", () => undefined);
-	const askLines = plain(
-		ask!.renderResult!(
-			{
-				details: {
-					questions: [{ title: "Auth", options: [{ label: "OAuth" }, { label: "API key" }] }],
-					answers: [{ selected: [0] }],
-				},
-				content: [],
-			},
-			{ expanded: false, isPartial: false },
-			theme as never,
-			{ args: { questions: [{}] } } as never,
-		).render(80).join("\n"),
-	);
-	assert.match(askLines, /└ Auth → OAuth/);
+	assert.match(readLines, /└ Read 3 lines/);
 
 	// Codemode nested call tree.
 	const cm = resolver("codemode", () => undefined);
@@ -651,157 +639,11 @@ test("tool cards restore 46be1b6 self-shell style across built-in, MCP, codemode
 	assert.match(cmLines, /├ ✓ Bash npm test · 1\.4s/);
 	assert.match(cmLines, /└ 1 line output/);
 
-	// Subagent structured progress.
-	const sub = resolver("subagent", () => undefined);
-	const subLines = plain(
-		sub!.renderResult!(
-			{
-				details: { status: "completed", toolUses: 4, durationMs: 6500 },
-				content: [{ type: "text", text: "done" }],
-			},
-			{ expanded: false, isPartial: false },
-			theme as never,
-			{ args: { description: "inspect codebase" } } as never,
-		).render(80).join("\n"),
-	);
-	assert.match(subLines, /⎿ Done · 4 tool uses · 6\.5s/);
-
-	// Subagent call badges, steer preview, running trace tree (collapsed + expanded), and auto-background status.
+	// Generic extension tools use generic field summaries without special-casing tool names.
 	assert.deepEqual(
-		toolCallSummary("subagent", {
-			description: "audit",
-			run_in_background: true,
-			model: "haiku",
-			thinking: "high",
-			inherit_context: true,
-		}),
-		{ title: "Subagent", target: "audit", detail: " (background · haiku · high · forked)" },
+		toolCallSummary("custom_lookup", { queries: ["alpha", "beta"] }),
+		{ title: "Custom Lookup", target: "alpha (+1)" },
 	);
-	assert.deepEqual(
-		toolCallSummary("get_subagent_result", { id: "a1b2c3d4", wait: true }),
-		{ title: "Subagent Result", target: "a1b2c3d4", detail: " (wait)" },
-	);
-	assert.deepEqual(
-		toolCallSummary("steer_subagent", { id: "a1b2c3d4", message: "wrap up now" }),
-		{ title: "Steer Subagent", target: "a1b2c3d4", detail: " · wrap up now" },
-	);
-
-	const runningSubDetails = {
-		agentId: "a1b2c3d4",
-		status: "running",
-		toolUses: 3,
-		durationMs: 14_000,
-		model: "sonnet-4-5",
-		activity: "bash",
-		activityTarget: "npm test",
-		recentTools: [
-			{ name: "read", target: "src/index.ts", status: "done", durationMs: 120 },
-			{ name: "bash", target: "npm test", status: "running", durationMs: 9000 },
-		],
-	};
-	const runningCollapsed = plain(
-		sub!.renderResult!(
-			{ details: runningSubDetails, content: [{ type: "text", text: "Running…" }] },
-			{ expanded: false, isPartial: true },
-			theme as never,
-			{ args: { description: "inspect codebase" } } as never,
-		).render(90).join("\n"),
-	);
-	assert.match(runningCollapsed, /earlier tool call/);
-	assert.match(runningCollapsed, /Read src\/index\.ts/);
-	assert.match(runningCollapsed, /Bash npm test/);
-	assert.match(runningCollapsed, /3 tool uses · 14\.0s/);
-
-	const runningExpanded = plain(
-		sub!.renderResult!(
-			{ details: runningSubDetails, content: [{ type: "text", text: "Running…" }] },
-			{ expanded: true, isPartial: true },
-			theme as never,
-			{ args: { description: "inspect codebase" } } as never,
-		).render(90).join("\n"),
-	);
-	assert.match(runningExpanded, /Bash npm test/);
-	assert.doesNotMatch(runningExpanded, /Pending…/);
-
-	const movedToBg = plain(
-		sub!.renderResult!(
-			{
-				details: {
-					agentId: "a1b2c3d4",
-					status: "background",
-					backgroundReason: "user_message",
-					activity: "bash",
-					activityTarget: "npm test",
-					toolUses: 2,
-					durationMs: 12_000,
-				},
-				content: [{ type: "text", text: "Moved to background" }],
-			},
-			{ expanded: false, isPartial: false },
-			theme as never,
-			{ args: { description: "inspect codebase" } } as never,
-		).render(100).join("\n"),
-	);
-	assert.match(movedToBg, /Moved to background · Bash npm test · 2 tool uses · 12\.0s · ID: a1b2c3d4/);
-
-	const settledCollapsed = plain(
-		sub!.renderResult!(
-			{
-				details: {
-					agentId: "a1b2c3d4",
-					status: "completed",
-					model: "gemini-4-hydrogen",
-					thinking: "high",
-					toolUses: 2,
-					durationMs: 5000,
-					result: "Pure final reply only",
-				},
-				content: [
-					{
-						type: "text",
-						text: 'Subagent a1b2c3d4 (inspect codebase) — completed, 2 tool uses · 5s\n\nPure final reply only\n\nTo continue this agent, call subagent with resume: "a1b2c3d4".',
-					},
-				],
-			},
-			{ expanded: false, isPartial: false },
-			theme as never,
-			{ args: { description: "inspect codebase" } } as never,
-		).render(100).join("\n"),
-	);
-	assert.match(settledCollapsed, /^ ⎿ Done · 2 tool uses · 5\.0s · gemini-4-hydrogen · high/);
-	assert.doesNotMatch(settledCollapsed, /Pure final reply only/);
-
-	const settledExpanded = plain(
-		sub!.renderResult!(
-			{
-				details: {
-					agentId: "a1b2c3d4",
-					status: "completed",
-					model: "gemini-4-hydrogen",
-					thinking: "high",
-					toolUses: 2,
-					durationMs: 5000,
-					result: "Final answer body",
-					recentTools: [{ name: "read", target: "src/index.ts", status: "done", durationMs: 250 }],
-				},
-				content: [
-					{
-						type: "text",
-						text: 'Subagent a1b2c3d4 (inspect codebase) — completed, 2 tool uses · 5s\n\nFinal answer body\n\nTo continue this agent, call subagent with resume: "a1b2c3d4".',
-					},
-				],
-			},
-			{ expanded: true, isPartial: false },
-			theme as never,
-			{ args: { description: "inspect codebase" } } as never,
-		).render(100).join("\n"),
-	);
-	assert.match(settledExpanded, /├ Tools/);
-	assert.match(settledExpanded, /Read src\/index\.ts/);
-	assert.match(settledExpanded, /└ Done · 2 tool uses · 5\.0s · gemini-4-hydrogen · high · a1b2c3d4/);
-	assert.match(settledExpanded, /Final answer body/);
-	assert.doesNotMatch(settledExpanded, /To continue this agent/);
-	assert.doesNotMatch(settledExpanded, /Subagent a1b2c3d4 \(inspect codebase\)/);
 
 	// Path & failure utilities.
 	assert.equal(displayPath("/repo/src/deep/file.ts", "/repo"), "src/deep/file.ts");
@@ -810,7 +652,7 @@ test("tool cards restore 46be1b6 self-shell style across built-in, MCP, codemode
 	assert.equal(formatToolDuration(65_000), "1m 5s");
 });
 
-test("background launches, stopped children and errors are not successful completions", async () => {
+test("stopped and errored tools are not rendered as successful completions", async () => {
 	initTheme();
 	const { createToolRenderers } = await import("../src/tools.ts");
 	const resolver = createToolRenderers();
@@ -818,31 +660,21 @@ test("background launches, stopped children and errors are not successful comple
 	hooks.setTheme(themeSpy() as never);
 	try {
 		const chat = new Container();
-		for (const [name, status] of [
-			["subagent", "background"],
-			["subagent", "error"],
-			["get_subagent_result", "running"],
-			["get_subagent_result", "stopped"],
-			["get_subagent_result", "completed"],
-		] as const) {
-			const tool = new ToolExecutionComponent(name, status, { description: status, id: "abc" }, {}, resolver(name, () => undefined) as never, { requestRender() {} } as never, "/repo");
-			tool.updateResult({ content: [], isError: false, details: { agentId: "abc", status, error: status === "error" ? "offline" : undefined } } as never, false);
-			const single = plain(tool.render(100).join("\n"));
-			if (status === "background") assert.match(single, /Started in background.*abc/);
-			if (status === "running") assert.match(single, /Working/);
-			if (status === "stopped") assert.match(single, /Stopped/);
-			if (status === "completed") assert.match(single, /Done/);
-			if (status !== "completed") assert.doesNotMatch(single, /✓/);
+		const cases = [
+			{ name: "bash", args: { command: "echo ok" }, isError: false, details: {}, text: "ok" },
+			{ name: "bash", args: { command: "exit 1" }, isError: true, details: {}, text: "Error: boom" },
+			{ name: "bash", args: { command: "sleep 9" }, isError: true, details: { status: "stopped" }, text: "Operation was aborted" },
+		] as const;
+		for (const item of cases) {
+			const tool = new ToolExecutionComponent(item.name, item.text, item.args, {}, resolver(item.name, () => undefined) as never, { requestRender() {} } as never, "/repo");
+			tool.updateResult({ content: [{ type: "text", text: item.text }], isError: item.isError, details: item.details } as never, false);
 			chat.addChild(tool);
 		}
 		const grouped = plain(chat.render(120).join("\n"));
-		assert.match(grouped, /1 launched/);
-		assert.match(grouped, /1 active/);
-		assert.match(grouped, /Still running/);
 		assert.match(grouped, /1 done/);
 		assert.match(grouped, /1 stopped/);
 		assert.match(grouped, /1 failed/);
-		assert.match(grouped, /offline/);
+		assert.match(grouped, /boom/);
 	} finally {
 		hooks.shutdown();
 	}

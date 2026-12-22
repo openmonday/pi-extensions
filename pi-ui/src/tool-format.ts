@@ -14,22 +14,14 @@ import { getLanguageFromPath, highlightCode } from "@earendil-works/pi-coding-ag
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 export const SHELL_TOOL_NAMES: ReadonlySet<string> = new Set(["bash", "powershell", "pwsh", "sh", "zsh", "cmd"]);
-export const ASK_USER_TOOL_NAMES: ReadonlySet<string> = new Set(["ask_user", "ask_user_question"]);
 export const CODEMODE_TOOL_NAME = "codemode";
-export const SUBAGENT_TOOL_NAMES: ReadonlySet<string> = new Set(["subagent", "agent", "get_subagent_result"]);
 
 export type ToolStatus = "pending" | "launched" | "active" | "success" | "halted" | "error";
 
-/** A successful launch or status query is not a successful child run. */
-export function resultStatus(name: string, result: { details?: unknown; content?: unknown; isError?: boolean }): ToolStatus {
+export function resultStatus(_name: string, result: { details?: unknown; content?: unknown; isError?: boolean }): ToolStatus {
 	const status = (result.details as { status?: unknown } | undefined)?.status;
 	if (status === "stopped") return "halted";
 	if (result.isError) return isUserHaltedFailure(classifyToolFailure(textFromResult(result))) ? "halted" : "error";
-	if (SUBAGENT_TOOL_NAMES.has(name.toLowerCase())) {
-		if (status === "background") return "launched";
-		if (status === "running") return "active";
-		if (status === "error") return "error";
-	}
 	return "success";
 }
 
@@ -46,13 +38,6 @@ const TOOL_LABEL_OVERRIDES: Readonly<Record<string, string>> = {
 	powershell: "PowerShell",
 	mcp: "MCP",
 	mcpscript: "MCP Script",
-	agent: "Subagent",
-	agents: "Subagents",
-	subagent: "Subagent",
-	get_subagent_result: "Subagent Result",
-	steer_subagent: "Steer Subagent",
-	ask_user: "Ask User",
-	ask_user_question: "Ask User",
 };
 
 /** Humanize a tool name (`web_search` -> `Web Search`, `edit` -> `Edit`). */
@@ -212,17 +197,6 @@ function mcpGatewayTarget(args: Record<string, unknown>): string | undefined {
 	return undefined;
 }
 
-function webListTarget(one: unknown, many: unknown, unit: string, quote: boolean): string | undefined {
-	const items = (Array.isArray(many) ? many : [one]).filter((v): v is string => typeof v === "string" && v.length > 0);
-	if (items.length === 0) return undefined;
-	const head = oneLine(quote ? JSON.stringify(items[0]) : items[0], 140);
-	return items.length > 1 ? `${head} (+${items.length - 1} ${unit})` : head;
-}
-
-function shortId(id: string): string {
-	return id.length > 12 ? id.slice(0, 8) : id;
-}
-
 /** Build a clean Claude Code-style title summary for any built-in, extension, or MCP tool. */
 export function toolCallSummary(toolName: string, rawArgs: unknown, cwd?: string): ToolCallSummary {
 	const args = rawArgs && typeof rawArgs === "object" ? (rawArgs as Record<string, unknown>) : {};
@@ -276,76 +250,8 @@ export function toolCallSummary(toolName: string, rawArgs: unknown, cwd?: string
 		};
 	}
 
-	if (lower === "web_search") {
-		return { title: "Web Search", target: webListTarget(args.query, args.queries, "queries", true) };
-	}
-
-	if (lower === "fetch_content") {
-		return { title: "Fetch", target: webListTarget(args.url, args.urls, "URLs", false) };
-	}
-
-	if (lower === "get_search_content") {
-		const target =
-			typeof args.query === "string" && args.query
-				? oneLine(args.query, 80)
-				: typeof args.url === "string" && args.url
-					? oneLine(args.url, 80)
-					: typeof args.responseId === "string" && args.responseId
-						? shortId(args.responseId)
-						: undefined;
-		return { title: "Search Content", target };
-	}
-
 	if (lower === CODEMODE_TOOL_NAME) {
 		return { title: "Codemode" };
-	}
-
-	if (ASK_USER_TOOL_NAMES.has(lower)) {
-		const count = Array.isArray(args.questions) ? args.questions.length : 0;
-		return {
-			title: "Ask User",
-			detail: count > 0 ? ` (+${count})` : undefined,
-		};
-	}
-
-	if (lower === "subagent" || lower === "agent") {
-		const target =
-			typeof args.resume === "string" && args.resume
-				? `resume ${shortId(args.resume)}`
-				: typeof args.description === "string" && args.description
-					? oneLine(args.description, 100)
-					: typeof args.prompt === "string" && args.prompt
-						? oneLine(args.prompt, 100)
-						: undefined;
-		const badges: string[] = [];
-		if (args.run_in_background === true) badges.push("background");
-		if (typeof args.model === "string" && args.model.trim()) badges.push(oneLine(args.model, 32));
-		if (typeof args.thinking === "string" && args.thinking.trim()) badges.push(oneLine(args.thinking, 16));
-		if (args.inherit_context === true) badges.push("forked");
-		return {
-			title: "Subagent",
-			target,
-			detail: badges.length > 0 ? ` (${badges.join(" · ")})` : undefined,
-		};
-	}
-
-	if (lower === "get_subagent_result") {
-		const id = typeof args.id === "string" && args.id ? shortId(args.id) : undefined;
-		return {
-			title: humanizeToolLabel(toolName),
-			target: id,
-			detail: args.wait === true ? " (wait)" : undefined,
-		};
-	}
-
-	if (lower === "steer_subagent") {
-		const id = typeof args.id === "string" && args.id ? shortId(args.id) : undefined;
-		const preview = typeof args.message === "string" && args.message.trim() ? oneLine(args.message, 48) : undefined;
-		return {
-			title: humanizeToolLabel(toolName),
-			target: id,
-			detail: preview ? ` · ${preview}` : undefined,
-		};
 	}
 
 	if (lower === "mcp") {

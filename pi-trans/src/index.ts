@@ -1,12 +1,12 @@
 import { getKeybindings, type TUI } from "@earendil-works/pi-tui";
-import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { CustomEditor, getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { TranslationEngine, microsoft, protect, type Translate } from "./core/index.ts";
 import { NativePanel, resolvePanelExecutable, type PanelPresenter } from "./native-panel.ts";
 import { SelectionPopup } from "./selection-popup.ts";
-import { TranslationEditor, type TransEditorFactory } from "./editor.ts";
+import { attachTranslationEditor, type TransEditorFactory, type TranslationEditorHandle } from "./editor.ts";
 import { latestMessageScope } from "./latest-message.ts";
 import { installSelectionInput } from "./selection-input.ts";
 
@@ -44,25 +44,6 @@ export function transConfigDirectory(): string {
   return existsSync(join(legacy, "settings.json")) && !existsSync(join(unified, "settings.json")) ? legacy : unified;
 }
 
-const WITH_BASE = Symbol.for("pi-ui:with-base-editor");
-const WRAPPED_EDITOR_FACTORY = Symbol.for("pi:wrapped-editor-factory");
-
-type PromptFactory = TransEditorFactory & {
-  [WRAPPED_EDITOR_FACTORY]?: TransEditorFactory;
-  [WITH_BASE]?: (base?: TransEditorFactory) => TransEditorFactory;
-};
-
-function containsEditorFactory(current: unknown, target: unknown): boolean {
-  const seen = new Set<unknown>();
-  let cursor = current;
-  while (cursor && !seen.has(cursor)) {
-    if (cursor === target) return true;
-    seen.add(cursor);
-    cursor = (cursor as Record<symbol, unknown>)[WRAPPED_EDITOR_FACTORY];
-  }
-  return false;
-}
-
 export function createTrans(pi: ExtensionAPI, options: { directory?: string; translate?: Translate; readClipboard?: () => Promise<string>; selectionDisplay?: "native" | "terminal"; panel?: PanelPresenter } = {}) {
   // Outside the package checkout: pi runs `git clean -fdx` when updating git packages.
   const directory = options.directory ?? transConfigDirectory();
@@ -82,8 +63,10 @@ export function createTrans(pi: ExtensionAPI, options: { directory?: string; tra
   let lastError = "";
   let inputAbort: AbortController | undefined;
   let autoSending = false;
-  let editor: TranslationEditor | undefined;
+  let editor: TranslationEditorHandle | undefined;
   let editorFactory: TransEditorFactory | undefined;
+  let baseEditorFactory: TransEditorFactory | undefined;
+  let editorWrapper: { active: boolean } | undefined;
   let restoreUndo: (() => void) | undefined;
   let unsubscribeInput: (() => void) | undefined;
   let terminalAppearance: import("./native-panel.ts").PanelAppearance | undefined;
@@ -121,22 +104,29 @@ export function createTrans(pi: ExtensionAPI, options: { directory?: string; tra
     ].filter(Boolean).join(" · ") || undefined;
   }
   function updateProgress() {
-    if (editor && !containsEditorFactory(context?.ui.getEditorComponent(), editorFactory)) {
-      editor.dispose();
-      editor = undefined;
-    }
     editor?.setTranslation(progressMessage());
   }
   function installEditor(ctx: ExtensionContext) {
     if (typeof ctx.ui.getEditorComponent !== "function" || typeof ctx.ui.setEditorComponent !== "function") return;
-    // If pi-ui loaded first, supply its empty prompt wrapper with our editor.
-    // Other editors (including a prompt around another editor) keep ownership.
-    const current = ctx.ui.getEditorComponent() as PromptFactory | undefined;
-    const wrap = current?.[WITH_BASE];
-    if (current && (!wrap || current[WRAPPED_EDITOR_FACTORY])) return;
+    // Wrap whatever editor factory is already installed so extensions compose in any load order.
+    const base = ctx.ui.getEditorComponent() as TransEditorFactory | undefined;
+    baseEditorFactory = base;
+    const wrapper = { active: true };
+    editorWrapper = wrapper;
     editorFactory = (tui, theme, keybindings) => {
-      const view = new TranslationEditor(tui, theme, keybindings);
+      const instance = base
+        ? base(tui, theme, keybindings)
+        : new CustomEditor(tui, theme, keybindings, { embedWorkingStatus: true });
+      if (!wrapper.active) return instance;
       editor?.dispose();
+      // Cancel any in-flight auto-send tied to the previous editor instance.
+      if (autoSending) {
+        inputAbort?.abort();
+        inputAbort = undefined;
+        autoSending = false;
+        status();
+      }
+      const view = attachTranslationEditor(instance, tui, theme);
       editor = view;
       // Enter translates the draft and sends it, byte-identical to Alt+S plus submit.
       view.interceptSubmit = draft => {
@@ -158,27 +148,32 @@ export function createTrans(pi: ExtensionAPI, options: { directory?: string; tra
         return true;
       };
       view.setTranslation(progressMessage());
-      return view;
+      return instance;
     };
     try {
-      ctx.ui.setEditorComponent(wrap ? wrap(editorFactory) : editorFactory);
+      ctx.ui.setEditorComponent(editorFactory);
     } catch (error) {
+      wrapper.active = false;
+      editorWrapper = undefined;
       editorFactory = undefined;
+      baseEditorFactory = undefined;
       editor = undefined;
       ctx.ui.notify(`trans editor: ${error instanceof Error ? error.message : String(error)}`, "warning");
     }
   }
   function restoreEditor() {
+    if (editorWrapper) {
+      editorWrapper.active = false;
+      editorWrapper = undefined;
+    }
     if (editorFactory && context) {
-      const current = context.ui.getEditorComponent?.() as PromptFactory | undefined;
-      if (current === editorFactory) context.ui.setEditorComponent(undefined);
-      else if (current?.[WITH_BASE] && current[WRAPPED_EDITOR_FACTORY] === editorFactory) {
-        context.ui.setEditorComponent(current[WITH_BASE]());
-      }
+      const current = context.ui.getEditorComponent?.() as TransEditorFactory | undefined;
+      if (current === editorFactory) context.ui.setEditorComponent(baseEditorFactory);
     }
     editor?.dispose();
     editor = undefined;
     editorFactory = undefined;
+    baseEditorFactory = undefined;
   }
   function report(error: Error) {
     // The engine clears its in-flight state after this callback; refresh then
@@ -484,7 +479,7 @@ export function createTrans(pi: ExtensionAPI, options: { directory?: string; tra
   });
 
   // autoSend: Enter translates the draft to English, replaces it, and submits.
-  async function submitTranslated(ctx: ExtensionContext, draft: string, view: TranslationEditor) {
+  async function submitTranslated(ctx: ExtensionContext, draft: string, view: TranslationEditorHandle) {
     const currentEngine = engine;
     inputAbort?.abort();
     const controller = inputAbort = new AbortController();
@@ -492,7 +487,7 @@ export function createTrans(pi: ExtensionAPI, options: { directory?: string; tra
     status();
     try {
       const translated = (await translateDraftText(draft, controller.signal)).trim();
-      if (controller.signal.aborted || engine !== currentEngine) return;
+      if (controller.signal.aborted || engine !== currentEngine || editor !== view) return;
       if (view.getExpandedText() !== draft) { ctx.ui.notify("Draft changed while translating; press Enter again to send", "warning"); return; }
       // Mirror Editor.submitValue: clear the editor, then hand the text to pi's submit handler.
       view.setText("");

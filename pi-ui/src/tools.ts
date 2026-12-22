@@ -36,7 +36,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 
 type ToolRenderContext = Parameters<NonNullable<ToolRenderers["renderResult"]>>[3];
-import { type Component, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { type Component, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import {
 	type DiffRow,
 	parseDiff,
@@ -46,18 +46,14 @@ import {
 	summarizeDiff,
 } from "./diff.ts";
 import {
-	ASK_USER_TOOL_NAMES,
 	CODEMODE_TOOL_NAME,
 	SHELL_TOOL_NAMES,
-	SUBAGENT_TOOL_NAMES,
 	type ToolStatus,
 	classifyToolFailure,
 	failureSummaryText,
 	formatToolDuration,
-	humanizeToolLabel,
 	isLikelyQuietCommand,
 	isUserHaltedFailure,
-	oneLine,
 	outputLineCount,
 	renderExpandedIo,
 	renderToolTitle,
@@ -84,7 +80,7 @@ const RESULT_CONTINUATION = "   ";
 const TREE_INDENT = " ";
 
 function resultPrefix(theme: Theme): string {
-	return `${TREE_INDENT}${theme.fg("dim", "⎿")} `;
+	return `${TREE_INDENT}${theme.fg("dim", "└")} `;
 }
 
 type ToolState = {
@@ -207,6 +203,7 @@ function renderDiffCard(
 		const usable = viewportWidth(width);
 		const headerWidth = Math.max(12, usable - TREE_INDENT.length);
 		const header = `${TREE_INDENT}${renderDiffHeader(summary, headerWidth, options.theme, {
+			prefix: `${options.theme.fg("dim", "└")} `,
 			label: options.label,
 		})}`;
 		const diffBudget = Math.max(20, usable - RESULT_CONTINUATION.length);
@@ -219,90 +216,6 @@ function renderDiffCard(
 			expandHint: expandHint(options.context),
 		});
 		return [header, ...body.map((line) => `${RESULT_CONTINUATION}${line}`)];
-	});
-}
-
-// ── ask_user / ask_user_question Q&A tree ────────────────────────────────────
-type AskUserAnswer = {
-	questionIndex?: unknown;
-	question?: unknown;
-	kind?: unknown;
-	answer?: unknown;
-	selected?: unknown;
-	other?: unknown;
-	notes?: unknown;
-};
-
-function extractAskUserAnswers(result: { details?: unknown }): Array<{ question: string; answer: string; notes?: string }> {
-	const details = result.details as { questions?: unknown[]; answers?: unknown[] } | undefined;
-	if (!Array.isArray(details?.answers)) return [];
-	const questions = Array.isArray(details.questions) ? details.questions : [];
-	return details.answers.map((raw, idx) => {
-		const ans = (raw ?? {}) as AskUserAnswer;
-		const q = (questions[idx] ?? {}) as { question?: unknown; title?: unknown; options?: Array<{ label?: unknown }> };
-		let questionText = typeof ans.question === "string" ? ans.question.trim() : "";
-		if (!questionText) {
-			questionText =
-				(typeof q.question === "string" && q.question.trim()) ||
-				(typeof q.title === "string" && q.title.trim()) ||
-				`Question ${idx + 1}`;
-		}
-		let answerText = "";
-		if (Array.isArray(ans.selected)) {
-			const opts = Array.isArray(q.options) ? q.options : [];
-			const labels = ans.selected
-				.map((item) =>
-					typeof item === "number"
-						? typeof opts[item]?.label === "string"
-							? opts[item]!.label!.trim()
-							: ""
-						: typeof item === "string"
-							? item.trim()
-							: "",
-				)
-				.filter(Boolean);
-			if (typeof ans.other === "string" && ans.other.trim()) labels.push(ans.other.trim());
-			answerText = labels.join(", ");
-		}
-		if (!answerText && typeof ans.answer === "string") answerText = ans.answer.trim();
-		const notes = typeof ans.notes === "string" && ans.notes.trim() ? ans.notes.trim() : undefined;
-		return { question: questionText, answer: answerText || "(no answer)", notes };
-	});
-}
-
-function renderAskUserTree(
-	entries: ReadonlyArray<{ question: string; answer: string; notes?: string }>,
-	expanded: boolean,
-	theme: Theme,
-): Component {
-	return cachedComponent((width) => {
-		const usable = viewportWidth(width);
-		if (entries.length === 0) return [`${resultPrefix(theme)}${theme.fg("muted", "Answered")}`];
-		const rows: string[] = [];
-		for (let i = 0; i < entries.length; i++) {
-			const item = entries[i]!;
-			const branch = i === entries.length - 1 ? "└ " : "├ ";
-			const qText = oneLine(item.question, expanded ? 160 : 52);
-			const aText = oneLine(item.answer, expanded ? 160 : 60);
-			rows.push(
-				truncateToWidth(
-					`${TREE_INDENT}${theme.fg("dim", branch)}${theme.fg("muted", qText)}${theme.fg("dim", " → ")}${theme.fg("text", aText)}`,
-					usable,
-					"…",
-				),
-			);
-			if (expanded && item.notes) {
-				const cont = i === entries.length - 1 ? "  " : "│ ";
-				rows.push(
-					truncateToWidth(
-						`${TREE_INDENT}${theme.fg("dim", `${cont}notes: ${oneLine(item.notes, 140)}`)}`,
-						usable,
-						"…",
-					),
-				);
-			}
-		}
-		return rows;
 	});
 }
 
@@ -394,298 +307,6 @@ function renderCodemodeTree(
 	}, options.isPartial);
 }
 
-// ── subagent structured progress (`pi-subagents` AgentDetails) ───────────────
-type SubagentToolTrace = {
-	name?: unknown;
-	target?: unknown;
-	status?: unknown;
-	durationMs?: unknown;
-};
-
-type SubagentDetails = {
-	agentId?: unknown;
-	description?: unknown;
-	status?: unknown;
-	toolUses?: unknown;
-	durationMs?: unknown;
-	model?: unknown;
-	thinking?: unknown;
-	activity?: unknown;
-	activityTarget?: unknown;
-	activityDurationMs?: unknown;
-	recentTools?: unknown;
-	backgroundReason?: unknown;
-	result?: unknown;
-	error?: unknown;
-};
-
-const SUBAGENT_COLLAPSED_TRACES = 4;
-const SUBAGENT_EXPANDED_OUTPUT_LINES = 60;
-const SUBAGENT_REPORT_HEADER_RE = /^Subagent [^\n]+ — (?:completed|aborted|error|running),[^\n]*\n\n/;
-const SUBAGENT_REPORT_FOOTER_RE = /\n\nTo continue this agent, call subagent with resume: "[^"]+"\.\s*$/;
-
-function stripSubagentReportBoilerplate(text: string): string {
-	return text.replace(SUBAGENT_REPORT_HEADER_RE, "").replace(SUBAGENT_REPORT_FOOTER_RE, "").trim();
-}
-
-function formatSubagentModel(details: SubagentDetails): string {
-	const model = typeof details.model === "string" && details.model.trim() ? details.model.trim() : "";
-	const thinking = typeof details.thinking === "string" && details.thinking.trim() ? details.thinking.trim() : "";
-	return [model, thinking].filter(Boolean).join(" · ");
-}
-
-function formatSubagentActivity(details: SubagentDetails): string | undefined {
-	if (typeof details.activity !== "string" || !details.activity.trim()) return undefined;
-	const name = humanizeToolLabel(details.activity.trim());
-	const target = typeof details.activityTarget === "string" && details.activityTarget.trim() ? oneLine(details.activityTarget, 52) : "";
-	return target ? `${name} ${target}` : name;
-}
-
-function formatSubagentStats(details: SubagentDetails): string {
-	const parts: string[] = [];
-	if (typeof details.toolUses === "number" && details.toolUses > 0) {
-		parts.push(`${details.toolUses} tool use${details.toolUses === 1 ? "" : "s"}`);
-	}
-	if (typeof details.durationMs === "number" && details.durationMs >= 0) {
-		parts.push(formatToolDuration(details.durationMs));
-	}
-	return parts.join(" · ");
-}
-
-function parseSubagentTraces(raw: unknown): SubagentToolTrace[] {
-	return Array.isArray(raw) ? (raw as SubagentToolTrace[]) : [];
-}
-
-function renderSubagentTraceLines(
-	traces: SubagentToolTrace[],
-	totalToolUses: number,
-	maxVisible: number,
-	usable: number,
-	theme: Theme,
-	hasFooter: boolean,
-): string[] {
-	const visible = traces.length > maxVisible ? traces.slice(-maxVisible) : traces;
-	const hidden = Math.max(0, totalToolUses - visible.length);
-	const rows: string[] = [];
-	if (hidden > 0) {
-		rows.push(`${TREE_INDENT}${theme.fg("dim", `├ … ${hidden} earlier tool call${hidden === 1 ? "" : "s"}`)}`);
-	}
-	for (let i = 0; i < visible.length; i++) {
-		const trace = visible[i]!;
-		const isLast = !hasFooter && i === visible.length - 1;
-		const branch = isLast ? "└ " : "├ ";
-		const status = String(trace.status ?? "done");
-		const icon =
-			status === "error"
-				? theme.fg("error", "✗")
-				: status === "running"
-					? theme.fg("accent", spinnerGlyph())
-					: theme.fg("success", "✓");
-		const name = typeof trace.name === "string" && trace.name ? humanizeToolLabel(trace.name) : "Tool";
-		const target = typeof trace.target === "string" && trace.target.trim() ? oneLine(trace.target, 56) : undefined;
-		const dur =
-			typeof trace.durationMs === "number" && trace.durationMs >= 200
-				? ` · ${formatToolDuration(trace.durationMs)}`
-				: "";
-		const prefix = `${TREE_INDENT}${theme.fg("dim", branch)}${icon} `;
-		const budget = Math.max(10, usable - visibleWidth(prefix));
-		const title = renderToolTitle(
-			{ title: name, target },
-			budget,
-			theme,
-			dur ? { text: dur, styled: theme.fg("dim", dur) } : undefined,
-		);
-		rows.push(`${prefix}${title}`);
-	}
-	return rows;
-}
-
-function renderSubagentCollapsed(
-	details: SubagentDetails,
-	options: { isPartial: boolean; text: string; theme: Theme; context: ToolRenderContext | undefined },
-): Component | undefined {
-	if (typeof details.status !== "string") return undefined;
-	const { theme, context } = options;
-	const status = details.status;
-	const stats = formatSubagentStats(details);
-	const modelMeta = formatSubagentModel(details);
-	const modelSuffix = modelMeta ? theme.fg("dim", ` · ${modelMeta}`) : "";
-	const tail = (head: string) => (stats ? `${head} · ${stats}` : head);
-	const activity = formatSubagentActivity(details);
-	const traces = parseSubagentTraces(details.recentTools);
-	const prefix = resultPrefix(theme);
-
-	if (status === "running") {
-		if (traces.length > 0) {
-			const totalUses = typeof details.toolUses === "number" ? details.toolUses : traces.length;
-			return cachedComponent((width) => {
-				const usable = viewportWidth(width);
-				const footerStats = stats || "Working…";
-				const rows = renderSubagentTraceLines(traces, totalUses, SUBAGENT_COLLAPSED_TRACES, usable, theme, true);
-				rows.push(
-					truncateToWidth(
-						`${TREE_INDENT}${theme.fg("dim", "└ ")}${theme.fg("muted", footerStats)}${modelSuffix}`,
-						usable,
-						"…",
-					),
-				);
-				return rows;
-			}, true);
-		}
-		const label = activity ? `${activity}…` : "Working…";
-		return cachedComponent(
-			(width) => [truncateToWidth(`${prefix}${theme.fg("muted", tail(label))}${modelSuffix}`, viewportWidth(width), "…")],
-			options.isPartial,
-		);
-	}
-	if (status === "background") {
-		const id = typeof details.agentId === "string" && details.agentId ? ` · ID: ${details.agentId}` : "";
-		if (details.backgroundReason === "user_message") {
-			const head = activity ? `Moved to background · ${activity}` : "Moved to background";
-			return cachedComponent((width) => [
-				truncateToWidth(`${prefix}${theme.fg("muted", `${tail(head)}${id}`)}${modelSuffix}`, viewportWidth(width), "…"),
-			]);
-		}
-		return cachedComponent((width) => [
-			truncateToWidth(`${prefix}${theme.fg("muted", tail(`Started in background${id}`))}${modelSuffix}`, viewportWidth(width), "…"),
-		]);
-	}
-	if (status === "completed" || status === "steered") {
-		const label = status === "steered" ? "Wrapped up (turn limit)" : "Done";
-		const hasBody =
-			(typeof details.result === "string" && details.result.trim().length > 0) ||
-			options.text.trim().length > 0;
-		return cachedComponent((width) => {
-			const usable = viewportWidth(width);
-			const base = `${prefix}${theme.fg("muted", tail(label))}${modelSuffix}`;
-			const hint = hasBody ? theme.fg("dim", ` · ${expandHint(context)}`) : "";
-			if (hint && visibleWidth(`${base}${hint}`) <= usable) return [`${base}${hint}`];
-			return [truncateToWidth(base, usable, "…")];
-		});
-	}
-	if (status === "stopped") {
-		return cachedComponent((width) => [
-			truncateToWidth(`${prefix}${theme.fg("dim", tail("Stopped"))}${modelSuffix}`, viewportWidth(width), "…"),
-		]);
-	}
-	const errText = typeof details.error === "string" && details.error.trim() ? oneLine(details.error, 72) : "Failed";
-	return cachedComponent((width) => [
-		truncateToWidth(`${prefix}${theme.fg("error", tail(`Error: ${errText}`))}${modelSuffix}`, viewportWidth(width), "…"),
-	]);
-}
-
-function renderSubagentExpanded(
-	details: SubagentDetails,
-	options: { isPartial: boolean; text: string; theme: Theme },
-): Component | undefined {
-	if (typeof details.status !== "string") return undefined;
-	const { theme } = options;
-	const status = details.status;
-	const stats = formatSubagentStats(details);
-	const traces = parseSubagentTraces(details.recentTools);
-	const id = typeof details.agentId === "string" && details.agentId ? details.agentId : "";
-	const modelMeta = formatSubagentModel(details);
-
-	if (status === "running") {
-		const totalUses = typeof details.toolUses === "number" ? details.toolUses : traces.length;
-		const activity = formatSubagentActivity(details);
-		return cachedComponent((width) => {
-			const usable = viewportWidth(width);
-			const rows: string[] = [];
-			if (traces.length > 0) {
-				rows.push(...renderSubagentTraceLines(traces, totalUses, traces.length, usable, theme, true));
-			}
-			const meta = [activity ? `${activity}…` : "Working…", stats, modelMeta, id].filter(Boolean).join(" · ");
-			const lead = traces.length > 0 ? `${TREE_INDENT}${theme.fg("dim", "└ ")}` : resultPrefix(theme);
-			rows.push(truncateToWidth(`${lead}${theme.fg("muted", meta)}`, usable, "…"));
-			return rows;
-		}, options.isPartial);
-	}
-
-	const isError = status === "error";
-	const metaParts = [
-		status === "completed"
-			? "Done"
-			: status === "stopped"
-				? "Stopped"
-				: status === "background"
-					? details.backgroundReason === "user_message"
-						? "Moved to background"
-						: "Started in background"
-					: `Error: ${typeof details.error === "string" && details.error.trim() ? oneLine(details.error, 72) : "Failed"}`,
-		stats,
-		modelMeta,
-		id,
-	].filter(Boolean);
-
-	const rawReply =
-		typeof details.result === "string" && details.result.trim()
-			? details.result
-			: status === "completed" || status === "stopped" || status === "error"
-				? stripSubagentReportBoilerplate(options.text)
-				: options.text;
-
-	return cachedComponent((width) => {
-		const usable = viewportWidth(width);
-		const rows: string[] = [];
-		const rail = `${TREE_INDENT}${theme.fg("dim", "│ ")}`;
-		const pad = `${TREE_INDENT}  `;
-		const innerWidth = Math.max(10, usable - visibleWidth(pad));
-
-		if (traces.length > 0) {
-			rows.push(truncateToWidth(`${TREE_INDENT}${theme.fg("dim", "├ ")}${theme.fg("muted", "Tools")}`, usable, ""));
-			for (const trace of traces) {
-				const st = String(trace.status ?? "done");
-				const icon =
-					st === "error"
-						? theme.fg("error", "✗")
-						: st === "running"
-							? theme.fg("accent", spinnerGlyph())
-							: theme.fg("success", "✓");
-				const name = typeof trace.name === "string" && trace.name ? humanizeToolLabel(trace.name) : "Tool";
-				const target = typeof trace.target === "string" && trace.target.trim() ? ` ${oneLine(trace.target, 60)}` : "";
-				const dur =
-					typeof trace.durationMs === "number" && trace.durationMs >= 200
-						? theme.fg("dim", ` · ${formatToolDuration(trace.durationMs)}`)
-						: "";
-				rows.push(truncateToWidth(`${rail}${icon} ${theme.fg("muted", `${name}${target}`)}${dur}`, usable, "…"));
-			}
-			rows.push(`${TREE_INDENT}${theme.fg("dim", "│")}`);
-		}
-
-		const headerColor = isError ? "error" : status === "stopped" ? "dim" : "muted";
-		rows.push(
-			truncateToWidth(
-				`${TREE_INDENT}${theme.fg("dim", "└ ")}${theme.fg(headerColor, metaParts.join(" · "))}`,
-				usable,
-				"…",
-			),
-		);
-
-		const cleaned = rawReply.replace(/\r\n?/g, "\n").replace(/\n+$/, "");
-		if (!cleaned) return rows;
-
-		const rawLines = cleaned.split("\n");
-		const capped = rawLines.slice(0, SUBAGENT_EXPANDED_OUTPUT_LINES);
-		const color = isError ? "error" : "toolOutput";
-		for (const line of capped) {
-			for (const wrapped of wrapTextWithAnsi(theme.fg(color, line), innerWidth)) {
-				rows.push(truncateToWidth(`${pad}${wrapped}`, usable, ""));
-			}
-		}
-		if (rawLines.length > SUBAGENT_EXPANDED_OUTPUT_LINES) {
-			rows.push(
-				truncateToWidth(
-					`${pad}${theme.fg("dim", `… ${rawLines.length - SUBAGENT_EXPANDED_OUTPUT_LINES} more lines`)}`,
-					usable,
-					"",
-				),
-			);
-		}
-		return rows;
-	});
-}
-
 // ── collapsed single-line result summary ─────────────────────────────────────
 function collapsedSummary(
 	toolName: string,
@@ -726,17 +347,6 @@ const OWNED_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"ls",
 	"bash",
 	"powershell",
-	"pwsh",
-	"sh",
-	"zsh",
-	"cmd",
-	"codemode",
-	"ask_user",
-	"ask_user_question",
-	"subagent",
-	"agent",
-	"get_subagent_result",
-	"steer_subagent",
 ]);
 
 // ── public resolver ──────────────────────────────────────────────────────────
@@ -812,24 +422,6 @@ export function createToolRenderers(): ToolRendererResolver {
 
 				const duration = resolveDuration(toolName, context, options.isPartial);
 
-				// Subagent structured progress (`pi-subagents` AgentDetails).
-				if (SUBAGENT_TOOL_NAMES.has(lower) && result.details && typeof result.details === "object") {
-					const text = textFromResult(result as { content?: unknown });
-					const sub = options.expanded
-						? renderSubagentExpanded(result.details as SubagentDetails, {
-								isPartial: options.isPartial,
-								text,
-								theme,
-							})
-						: renderSubagentCollapsed(result.details as SubagentDetails, {
-								isPartial: options.isPartial,
-								text,
-								theme,
-								context,
-							});
-					if (sub) return sub;
-				}
-
 				// Codemode: nested call tree while running or collapsed; full Input/Output when expanded.
 				if (lower === CODEMODE_TOOL_NAME) {
 					if (options.expanded) {
@@ -851,14 +443,6 @@ export function createToolRenderers(): ToolRendererResolver {
 						theme,
 						cwd: context?.cwd,
 					});
-				}
-
-				// Ask User: Q&A tree in both collapsed and expanded states.
-				if (ASK_USER_TOOL_NAMES.has(lower) && !options.isPartial && !isError) {
-					const answers = extractAskUserAnswers(result as { details?: unknown });
-					if (answers.length > 0) {
-						return renderAskUserTree(answers, options.expanded, theme);
-					}
 				}
 
 				// Running / partial state.

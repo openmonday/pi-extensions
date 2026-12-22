@@ -499,14 +499,14 @@ function renderStatMeter(summary: DiffSummary, width: number, theme: Theme): str
 	return `${theme.fg("dim", "[")}${addBar}${remBar}${theme.fg("dim", "]")}`;
 }
 
-/** `⎿ +A -D` header row, with an optional right-aligned ratio meter on larger diffs. */
+/** `└ +A -D` header row, with an optional right-aligned ratio meter on larger diffs. */
 export function renderDiffHeader(
 	summary: DiffSummary,
 	width: number,
 	theme: Theme,
 	options?: { prefix?: string; label?: string },
 ): string {
-	const prefix = options?.prefix ?? `${theme.fg("muted", "⎿")} `;
+	const prefix = options?.prefix ?? `${theme.fg("dim", "└")} `;
 	const counts =
 		options?.label && summary.added === 0 && summary.removed === 0
 			? theme.fg("muted", options.label)
