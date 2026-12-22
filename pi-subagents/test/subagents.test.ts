@@ -64,6 +64,53 @@ function setup(answer?: string) {
 }
 
 describe("subagent tool", () => {
+  it("rejects wildcards before launching a child", async () => {
+    const { call, factory } = setup();
+    const result = await call({ prompt: "p", description: "d", tools: ["mcp__docs__*"] });
+    expect(JSON.stringify(result)).toContain("wildcard");
+    expect(factory).not.toHaveBeenCalled();
+  });
+
+  it("reasserts cancellation when preflight finishes and the agent starts", async () => {
+    const { fake, call, manager, factory } = setup();
+    fake.session.abort.mockImplementation(async () => {});
+    const pending = call({ prompt: "p", description: "d" });
+    await tick();
+    manager.list()[0]!.abort();
+    expect(vi.mocked(factory).mock.calls[0]![0].isCancelled?.()).toBe(true);
+    const [, options] = fake.session.prompt.mock.calls[0] as any;
+    options.preflightResult("started");
+    fake.emit({ type: "agent_start" });
+    fake.emit({ type: "turn_start" });
+    expect(fake.session.abort).toHaveBeenCalledTimes(4);
+    fake.finish();
+    await pending;
+  });
+
+  it("retains unrelated steering and follow-ups without replaying input hooks", async () => {
+    const { fake, call, manager } = setup();
+    const pending = call({ prompt: "p", description: "d" });
+    await tick();
+    const prefix = '<room-update delivery="ours"';
+    const user = (content: string) => ({ role: "user", content });
+    const steering = [user("first"), user(`${prefix}>`), user("last")];
+    const follow = [user("later")];
+    const agent = {
+      steeringMode: "one-at-a-time", followUpMode: "one-at-a-time",
+      peekQueuedMessages: () => [...(steering.length ? steering : follow)],
+      clearSteeringQueue: () => steering.splice(0),
+      steer: (m: any) => steering.push(m), followUp: (m: any) => follow.push(m),
+    };
+    Object.assign(fake.session, { agent, getSteeringMessages: () => steering.map(m => m.content),
+      clearQueue: () => { steering.length = follow.length = 0; } });
+    expect(manager.list()[0]!.removeRoomSteers([prefix])).toBe(true);
+    expect(steering).toEqual([user("first"), user("last")]);
+    expect(follow).toEqual([user("later")]);
+    expect(agent.steeringMode).toBe("one-at-a-time");
+    fake.finish();
+    await pending;
+  });
+
   it("runs in the foreground and returns the answer", async () => {
     const { fake, call } = setup("the answer");
     const updates: unknown[] = [];
@@ -114,7 +161,7 @@ describe("subagent tool", () => {
     await tick();
     fake.finish();
     await pending;
-    expect(fake.session.prompt).toHaveBeenLastCalledWith("again");
+    expect(fake.session.prompt).toHaveBeenLastCalledWith("again", { expandPromptTemplates: false, preflightResult: expect.any(Function) });
   });
 
   it("rejects an invalid thinking level and an unknown resume id", async () => {
@@ -306,6 +353,17 @@ describe("background lifecycle", () => {
     expect(h.key("\x1b")).toBeUndefined();
   });
 
+  it("yields on steering while a follow-up is already queued", async () => {
+    const h = harness();
+    const fg = h.startForeground("queued follow-up");
+    await tick();
+    h.setPending(true);
+    h.emit("input", { text: "change direction", source: "interactive", streamingBehavior: "steer" });
+    expect((await fg.pending).details.status).toBe("background");
+    fg.finish();
+    await h.emit("session_shutdown");
+  });
+
   it("moves a foreground subagent to background when the user sends a steering message", async () => {
     const h = harness();
     const fg = h.startForeground("explore repo");
@@ -430,7 +488,7 @@ describe("notification renderer", () => {
       idTheme,
     )!.render(100);
     expect(collapsed[0]).toBe(" ✓ Subagent audit api · gemini-4-hydrogen · high · abc12345");
-    expect(collapsed[1]).toBe(" ⎿ Done · 3 tool uses · 12s · ctrl+o to expand");
+    expect(collapsed[1]).toBe(" └ Done · 3 tool uses · 12s · ctrl+o to expand");
 
     const expanded = renderSubagentNotification(
       msg,

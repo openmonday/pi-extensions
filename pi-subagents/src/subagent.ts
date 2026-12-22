@@ -6,8 +6,8 @@
  */
 
 import type { Model } from "@earendil-works/pi-ai";
-import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
-import { formatInheritedPrompt } from "#src/child-session";
+import type { AgentSession, AgentSessionEvent, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { type ChildSessionOptions, formatInheritedPrompt, shutdownAndDisposeSession } from "#src/child-session";
 import type { ThinkingLevel } from "#src/model";
 
 export type SubagentStatus = "running" | "completed" | "aborted" | "error";
@@ -98,24 +98,28 @@ export function extractToolTarget(toolName: string, rawArgs: unknown): string | 
 }
 
 /** Creates the child session; injected so the record logic is testable. */
-export type SessionFactory = (opts: {
-  model: Model<any> | undefined;
-  thinking: ThinkingLevel | undefined;
-  inheritContext: boolean;
-}) => Promise<AgentSession>;
+export type SessionFactory = (opts: ChildSessionOptions) => Promise<AgentSession>;
 
 export interface SubagentInit {
   id: string;
+  name?: string;
   description: string;
   model: Model<any> | undefined;
   thinking: ThinkingLevel | undefined;
   inheritContext: boolean;
+  systemPromptOverride?: string;
+  allowedTools?: readonly string[];
+  customTools?: ToolDefinition<any, any>[];
+  promptNote?: string;
+  /** Skip wrapping the first inherited prompt with single-subagent instructions (e.g. room participants wrap their own). */
+  skipInheritedWrap?: boolean;
   background: boolean;
   createSession: SessionFactory;
 }
 
 export class Subagent {
   readonly id: string;
+  readonly name: string | undefined;
   description: string;
   background: boolean;
   backgroundReason: BackgroundReason | undefined;
@@ -125,6 +129,8 @@ export class Subagent {
   startedAt = Date.now();
   completedAt: number | undefined;
   toolUses = 0;
+  /** Cumulative tool uses across all runs of this subagent (useful for multi-round rooms). */
+  totalToolUses = 0;
   /** Latest tool the child started, for live progress. */
   activity: string | undefined;
   /** Compact target/argument summary for the active tool. */
@@ -140,13 +146,17 @@ export class Subagent {
 
   private session: AgentSession | undefined;
   private sessionPromise: Promise<AgentSession> | undefined;
-  private hasPrompted = false;
+  private hasAcceptedAnyPrompt = false;
+  private acceptedCurrentRun = false;
   private abortRequested = false;
   private listeners = new Set<() => void>();
   private activeTools = new Map<string, ToolTraceEntry>();
+  private turnEndListeners = new Set<() => void>();
+  private userMessageListeners = new Set<(text: string) => void>();
 
   constructor(private readonly init: SubagentInit) {
     this.id = init.id;
+    this.name = init.name;
     this.description = init.description;
     this.background = init.background;
     this.backgroundReason = init.background ? "explicit" : undefined;
@@ -154,6 +164,16 @@ export class Subagent {
 
   get isRunning(): boolean {
     return this.status === "running";
+  }
+
+  /** Whether the child session has been created and accepted at least one prompt across its lifetime. */
+  get hasSession(): boolean {
+    return this.session !== undefined && this.hasAcceptedAnyPrompt;
+  }
+
+  /** Whether the most recent `run()` invocation was actually accepted into the model loop (not swallowed). */
+  get acceptedLastRun(): boolean {
+    return this.acceptedCurrentRun;
   }
 
   get model(): Model<any> | undefined {
@@ -203,6 +223,7 @@ export class Subagent {
     this.activityStartedAt = undefined;
     this.recentTools = [];
     this.activeTools.clear();
+    this.acceptedCurrentRun = false;
     this.abortRequested = false;
     this.delivered = false;
     this.done = this.execute(prompt);
@@ -218,27 +239,57 @@ export class Subagent {
     ticker.unref?.();
     try {
       this.sessionPromise ??= this.init.createSession({
+        isCancelled: () => this.abortRequested,
         model: this.init.model,
         thinking: this.init.thinking,
         inheritContext: this.init.inheritContext,
+        ...(this.init.systemPromptOverride !== undefined ? { systemPromptOverride: this.init.systemPromptOverride } : {}),
+        ...(this.init.allowedTools !== undefined ? { allowedTools: this.init.allowedTools } : {}),
+        ...(this.init.customTools !== undefined ? { customTools: this.init.customTools } : {}),
+        ...(this.init.promptNote !== undefined ? { promptNote: this.init.promptNote } : {}),
       });
       const session = await this.sessionPromise;
       this.session = session;
-      unsubscribe = session.subscribe((event) => this.onEvent(event));
+      unsubscribe = session.subscribe((event) => {
+        if (this.abortRequested && (event.type === "agent_start" || event.type === "turn_start")) void session.abort();
+        this.onEvent(event);
+      });
       if (this.abortRequested) {
         this.status = "aborted";
         return;
       }
-      const effectivePrompt = this.init.inheritContext && !this.hasPrompted ? formatInheritedPrompt(prompt) : prompt;
-      this.hasPrompted = true;
-      await session.prompt(effectivePrompt);
-      const last = [...session.messages].reverse().find((m) => m.role === "assistant");
-      this.result = session.getLastAssistantText()?.trim() || extractLastAssistantText(session.messages);
+      const effectivePrompt =
+        this.init.inheritContext && !this.hasAcceptedAnyPrompt && !this.init.skipInheritedWrap
+          ? formatInheritedPrompt(prompt)
+          : prompt;
+      const startMessageCount = session.messages.length;
+      // Never expand slash/extension commands inside delegated prompts so text like "/discuss ..."
+      // cannot trigger parent-level commands or unintended nested work.
+      await session.prompt(effectivePrompt, {
+        expandPromptTemplates: false,
+        preflightResult: (state) => {
+          if (state === "started" && this.abortRequested) void session.abort();
+        },
+      });
+      const runMessages = session.messages.slice(startMessageCount);
+      if (runMessages.length > 0) {
+        this.acceptedCurrentRun = true;
+        this.hasAcceptedAnyPrompt = true;
+      }
+      const last = [...runMessages].reverse().find((m) => m.role === "assistant");
+      const fromRun = extractLastAssistantText(runMessages);
+      // Only fall back to session.getLastAssistantText() when this run produced a normal
+      // non-empty assistant stop (e.g. lightweight test mocks whose messages[] omits text blocks).
+      const hasNormalStop = last?.role === "assistant" && last.stopReason !== "error" && last.stopReason !== "aborted";
+      this.result = fromRun || (hasNormalStop ? (session.getLastAssistantText()?.trim() ?? "") : "");
       if (this.abortRequested || (last?.role === "assistant" && last.stopReason === "aborted")) {
         this.status = "aborted";
       } else if (last?.role === "assistant" && last.stopReason === "error") {
         this.status = "error";
         this.error = last.errorMessage || "provider error";
+      } else if (!this.acceptedCurrentRun) {
+        this.status = "error";
+        this.error = "Prompt was consumed without starting a model turn.";
       } else {
         this.status = "completed";
       }
@@ -271,9 +322,41 @@ export class Subagent {
     this.activityStartedAt = latest?.startedAt;
   }
 
+  /** Subscribe to child agent turn boundaries (e.g. to reset per-turn posting state). */
+  onTurnEnd(fn: () => void): () => void {
+    this.turnEndListeners.add(fn);
+    return () => this.turnEndListeners.delete(fn);
+  }
+
+  /** Subscribe to user messages actually committed into the child's conversation. */
+  onUserMessage(fn: (text: string) => void): () => void {
+    this.userMessageListeners.add(fn);
+    return () => this.userMessageListeners.delete(fn);
+  }
+
   private onEvent(event: AgentSessionEvent): void {
-    if (event.type === "tool_execution_start") {
+    if (event.type === "agent_start" || event.type === "turn_start") {
+      this.acceptedCurrentRun = true;
+      this.hasAcceptedAnyPrompt = true;
+    } else if (event.type === "message_end" && event.message?.role === "user") {
+      const content = event.message.content;
+      const msgText =
+        typeof content === "string"
+          ? content
+          : Array.isArray(content)
+            ? content
+                .filter((b): b is { type: "text"; text: string } => Boolean(b) && typeof b === "object" && b.type === "text")
+                .map((b) => b.text)
+                .join("")
+            : "";
+      if (msgText) {
+        for (const fn of this.userMessageListeners) fn(msgText);
+      }
+    } else if (event.type === "turn_end") {
+      for (const fn of this.turnEndListeners) fn();
+    } else if (event.type === "tool_execution_start") {
       this.toolUses++;
+      this.totalToolUses++;
       const now = Date.now();
       const entry: ToolTraceEntry = {
         name: event.toolName,
@@ -319,28 +402,68 @@ export class Subagent {
     return true;
   }
 
-  /** Inject a steering message into the running child. */
+  /** Inject a steering message into the running child. Returns true only when actually queued (not swallowed/handled). */
   async steer(message: string): Promise<boolean> {
     if (!this.isRunning || !this.session) return false;
-    await this.session.steer(message);
-    return true;
+    const disposition = await this.session.steer(message);
+    return disposition !== "handled";
   }
 
-  /** Abort and tear the child session down (its extensions get session_shutdown). */
+  /** Queue a follow-up message delivered after the child finishes its current turn. */
+  async followUp(message: string): Promise<boolean> {
+    if (!this.isRunning || !this.session) return false;
+    if (typeof this.session.followUp === "function") {
+      const disposition = await this.session.followUp(message);
+      return disposition !== "handled";
+    }
+    const disposition = await this.session.steer(message);
+    return disposition !== "handled";
+  }
+
+  /** Detach synchronously: a late input handler can only enqueue on the retired session. */
+  retireSession(): void {
+    const session = this.session;
+    this.session = undefined;
+    this.sessionPromise = undefined;
+    this.hasAcceptedAnyPrompt = false;
+    if (session) void shutdownAndDisposeSession(session).catch(() => {});
+  }
+
+  removeRoomSteers(prefixes: readonly string[]): boolean {
+    const session = this.session;
+    const owned = (text: string) => prefixes.some((prefix) => text.trimStart().startsWith(prefix));
+    if (!session || !prefixes.length || !session.getSteeringMessages?.().some(owned)) return false;
+    // Snapshot both queues as original AgentMessages (including images and custom messages).
+    // Replaying through session.steer would run arbitrary input hooks a second time.
+    const agent = session.agent;
+    const steeringMode = agent.steeringMode;
+    const followUpMode = agent.followUpMode;
+    try {
+      agent.steeringMode = agent.followUpMode = "all";
+      const steering = agent.peekQueuedMessages();
+      agent.clearSteeringQueue();
+      const followUps = agent.peekQueuedMessages();
+      session.clearQueue();
+      for (const message of steering) {
+        if (message.role === "user") {
+          const text = typeof message.content === "string" ? message.content : message.content[0];
+          if (owned(typeof text === "string" ? text : text?.type === "text" ? text.text : "")) continue;
+        }
+        agent.steer(message);
+      }
+      for (const message of followUps) agent.followUp(message);
+      return true;
+    } finally {
+      agent.steeringMode = steeringMode;
+      agent.followUpMode = followUpMode;
+    }
+  }
+
+  /** Abort and tear the child session down (its extensions get bounded session_shutdown). */
   async dispose(): Promise<void> {
     this.abort();
     const session = this.session ?? (await this.sessionPromise?.catch(() => undefined));
     if (!session) return;
-    try {
-      if (session.hasExtensionHandlers("session_shutdown")) {
-        await Promise.race([
-          session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" }),
-          new Promise((r) => setTimeout(r, 5000).unref()),
-        ]);
-      }
-    } catch {
-      // A failing child extension must not block teardown.
-    }
-    session.dispose();
+    await shutdownAndDisposeSession(session, 5000);
   }
 }
