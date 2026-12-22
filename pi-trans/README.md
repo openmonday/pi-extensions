@@ -37,7 +37,7 @@ Run `/hotkeys` in pi to confirm the shortcuts are registered.
 
 Select text in pi's fullscreen TUI (`"tuiMode": "fullscreen"`) and right-click. A small native **Rust helper built with Wry/Tao** shows a floating HTML/CSS card with the source, translation, and a copy button. It uses the system webview—WKWebView on macOS and WebView2 on Windows—instead of bundling Chromium. The card keeps system light/dark appearance, loading animation, selectable text, scrolling, and screen-edge-aware positioning. Escape, clicking outside, or switching apps closes it. Fonts and text wrapping may differ slightly between the two webview engines.
 
-The card uses a translucent surface (91% opacity), a fine highlight border, soft shadow, subtle footer divider, and compact language badge. When the terminal reports its foreground/background colors through pi's OSC color query, the card derives a matching palette and checks text contrast. Terminals that do not report colors fall back to system light/dark appearance. Increased-contrast or reduced-transparency preferences use an opaque surface. This is transparency, not a native blur of the terminal behind the window.
+The card uses a terminal-aligned design: monospace typography, a compact `⇄ <target>` header with `copy` and `esc` actions, crisp 1px borders, subtle shadow, and an opaque surface. It synchronizes its palette with pi's active theme (surface, foreground, muted text, border, accent, and error colors) combined with pi's OSC terminal color query, checking text contrast automatically. Terminals without theme or OSC colors fall back to system light/dark appearance.
 
 Requirements and limits:
 

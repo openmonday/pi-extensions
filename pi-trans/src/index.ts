@@ -5,6 +5,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { TranslationEngine, microsoft, protect, type Translate } from "./core/index.ts";
 import { NativePanel, resolvePanelExecutable, type PanelPresenter } from "./native-panel.ts";
+import { buildPanelAppearance } from "./panel-theme.ts";
 import { SelectionPopup } from "./selection-popup.ts";
 import { attachTranslationEditor, type TransEditorFactory, type TranslationEditorHandle } from "./editor.ts";
 import { latestMessageScope } from "./latest-message.ts";
@@ -410,7 +411,7 @@ export function createTrans(pi: ExtensionAPI, options: { directory?: string; tra
         let session: Awaited<ReturnType<PanelPresenter["show"]>> | undefined;
         const close = () => { controller.abort(); session?.close(); if (closeSelection === close) closeSelection = undefined; };
         closeSelection = close;
-        session = await native.show(source, target, close, terminalAppearance);
+        session = await native.show(source, target, close, buildPanelAppearance(ctx.ui.theme, terminalAppearance));
         if (!current()) { session.close(); return; }
         try {
           const result = await translate([protectedText.text], { source: "auto", target }, controller.signal);

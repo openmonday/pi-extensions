@@ -155,7 +155,7 @@ fn place(
     height: f64,
 ) -> (f64, f64, f64, f64, bool) {
     let width = width.clamp(300.0, 560.0).min(aw / scale);
-    let height = height.clamp(140.0, 480.0).min(ah / scale);
+    let height = height.clamp(96.0, 480.0).min(ah / scale);
     let w = width * scale;
     let h = height * scale;
     let above = anchor.y - h - 14.0 * scale >= top;
@@ -183,7 +183,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_always_on_top(true)
         .with_resizable(false)
         .with_visible_on_all_workspaces(true)
-        .with_inner_size(LogicalSize::new(408.0, 220.0));
+        .with_inner_size(LogicalSize::new(408.0, 120.0));
     #[cfg(target_os = "macos")]
     let builder = {
         use tao::platform::macos::WindowBuilderExtMacOS;
@@ -257,7 +257,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         anchor = window
                             .cursor_position()
                             .unwrap_or(PhysicalPosition::new(0.0, 0.0));
-                        position(&window, &view, anchor, 408.0, 220.0);
+                        position(&window, &view, anchor, 408.0, 120.0);
                         update(&view, &value);
                         window.set_visible(true);
                         window.set_focus();
@@ -326,5 +326,13 @@ mod tests {
         let area = (0., 0., 200., 100.);
         let (x, y, w, h, _) = place(PhysicalPosition::new(10., 10.), area, 1., 560., 480.);
         assert_eq!((x, y, w, h), (0., 0., 200., 100.));
+    }
+    #[test]
+    fn compact_height_fits_tightly() {
+        let area = (0., 0., 1920., 1080.);
+        let (_, _, _, h, _) = place(PhysicalPosition::new(400., 600.), area, 1., 340., 104.);
+        assert_eq!(h, 104.);
+        let (_, _, _, clamped, _) = place(PhysicalPosition::new(400., 600.), area, 1., 340., 60.);
+        assert_eq!(clamped, 96.);
     }
 }

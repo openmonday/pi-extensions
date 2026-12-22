@@ -3,7 +3,16 @@ import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 export { resolvePanelExecutable } from "./panel-runtime.ts";
 
-export interface PanelAppearance { background?: [number, number, number]; foreground?: [number, number, number]; accent?: [number, number, number] }
+export type RgbColor = [number, number, number];
+export interface PanelAppearance {
+  background?: RgbColor;
+  surface?: RgbColor;
+  foreground?: RgbColor;
+  muted?: RgbColor;
+  border?: RgbColor;
+  accent?: RgbColor;
+  error?: RgbColor;
+}
 export interface PanelSession { result(text: string, error?: boolean): void; close(): void }
 export interface PanelPresenter {
   show(source: string, target: string, onClose: () => void, appearance?: PanelAppearance): Promise<PanelSession>;
