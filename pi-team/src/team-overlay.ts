@@ -394,7 +394,18 @@ export class TeamOverlay implements Component {
 
     for (const member of src.team.members.values()) {
       const running = member.agent.isRunning;
-      const icon = running ? theme.fg("accent", spinnerGlyph()) : theme.fg("success", "●");
+      const hasRun =
+        member.initialized ||
+        member.posts > 0 ||
+        member.agent.totalToolUses > 0 ||
+        member.agent.completedAt !== undefined;
+      const icon = running
+        ? theme.fg("accent", spinnerGlyph())
+        : member.agent.status === "error"
+          ? theme.fg("error", "✗")
+          : member.agent.status === "aborted" || !hasRun
+            ? theme.fg("dim", "○")
+            : theme.fg("success", "✓");
       const meta = [
         member.config.mode ? `mode:${member.config.mode}` : "",
         member.agent.model?.id ?? member.config.model?.id,
@@ -412,7 +423,9 @@ export class TeamOverlay implements Component {
             trace.status === "error"
               ? theme.fg("error", "✗")
               : trace.status === "running"
-                ? theme.fg("accent", spinnerGlyph())
+                ? running
+                  ? theme.fg("accent", spinnerGlyph())
+                  : theme.fg("dim", "○")
                 : theme.fg("success", "✓");
           const label = formatActivity(trace.name, trace.target) ?? trace.name;
           const dur =
@@ -422,7 +435,14 @@ export class TeamOverlay implements Component {
           rows.push(truncateToWidth(`  ${theme.fg("dim", "├")} ${tIcon} ${theme.fg("muted", label)}${dur}`, width, "…"));
         }
       } else {
-        rows.push(truncateToWidth(`  ${theme.fg("dim", running ? "Thinking…" : "Idle")}`, width, "…"));
+        const statusText = running
+          ? "Thinking…"
+          : member.agent.status === "error"
+            ? `Error${member.agent.error ? `: ${member.agent.error}` : ""}`
+            : member.agent.status === "aborted"
+              ? "Stopped"
+              : "Idle";
+        rows.push(truncateToWidth(`  ${theme.fg("dim", statusText)}`, width, "…"));
       }
       rows.push("");
     }

@@ -145,7 +145,9 @@ function resolveCallIcon(context: ToolRenderContextLike | undefined, theme: Them
   }
   stopSpinner(state);
   if (isPartial) return theme.fg("dim", "●");
-  if (state.visualStatus) return statusIcon(state.visualStatus, theme);
+  if (state.visualStatus) {
+    return statusIcon(state.visualStatus === "running" ? "background" : state.visualStatus, theme);
+  }
   if (context?.isError) return theme.fg("error", "✗");
   return theme.fg("success", "✓");
 }
@@ -176,6 +178,12 @@ export function renderSelfShellCall(
 
 // ── Single agent result renderer ─────────────────────────────────────────────
 
+function traceStatusIcon(status: AgentToolTrace["status"], animate: boolean, theme: Theme): string {
+  if (status === "error") return theme.fg("error", "✗");
+  if (status === "running") return theme.fg("accent", animate ? spinnerGlyph() : "●");
+  return theme.fg("success", "✓");
+}
+
 function renderTraceRows(
   traces: AgentToolTrace[],
   totalToolUses: number,
@@ -183,6 +191,7 @@ function renderTraceRows(
   usable: number,
   pad: string,
   theme: Theme,
+  animate: boolean,
 ): string[] {
   const visible = traces.length > maxVisible ? traces.slice(-maxVisible) : traces;
   const hidden = Math.max(0, totalToolUses - visible.length);
@@ -191,12 +200,7 @@ function renderTraceRows(
     rows.push(truncateToWidth(`${pad}${theme.fg("dim", `├ … ${hidden} earlier tool call${hidden === 1 ? "" : "s"}`)}`, usable, "…"));
   }
   for (const entry of visible) {
-    const icon =
-      entry.status === "error"
-        ? theme.fg("error", "✗")
-        : entry.status === "running"
-          ? theme.fg("accent", spinnerGlyph())
-          : theme.fg("success", "✓");
+    const icon = traceStatusIcon(entry.status, animate, theme);
     const label = formatActivity(entry.name, entry.target) ?? entry.name;
     const dur =
       typeof entry.durationMs === "number" && entry.durationMs >= 200
@@ -221,7 +225,8 @@ export function renderAgentResult(
   const state = spinnerStateOf(context);
   if (!options.isPartial) {
     stopSpinner(state);
-    state.visualStatus = d?.status ?? (context?.isError ? "error" : "completed");
+    state.visualStatus =
+      d?.status === "running" ? "background" : (d?.status ?? (context?.isError ? "error" : "completed"));
   } else {
     state.visualStatus = "running";
     scheduleSpinner(context);
@@ -251,6 +256,7 @@ export function renderAgentResult(
               usable,
               pad,
               theme,
+              options.isPartial,
             ),
           );
           const stats = formatStats(d.toolUses ?? 0, d.durationMs ?? 0, d.model, d.thinking);
@@ -266,12 +272,7 @@ export function renderAgentResult(
       if (options.expanded && traces.length > 0) {
         rows.push(truncateToWidth(`${pad}${theme.fg("dim", "├ ")}${theme.fg("muted", "Tools")}`, usable, ""));
         for (const entry of traces) {
-          const icon =
-            entry.status === "error"
-              ? theme.fg("error", "✗")
-              : entry.status === "running"
-                ? theme.fg("accent", spinnerGlyph())
-                : theme.fg("success", "✓");
+          const icon = traceStatusIcon(entry.status, options.isPartial, theme);
           const label = formatActivity(entry.name, entry.target) ?? entry.name;
           const dur =
             typeof entry.durationMs === "number" && entry.durationMs >= 200
@@ -382,7 +383,8 @@ export function renderTeamResult(
   const state = spinnerStateOf(context);
   if (!options.isPartial) {
     stopSpinner(state);
-    state.visualStatus = d?.status ?? (context?.isError ? "error" : "completed");
+    state.visualStatus =
+      d?.status === "running" ? "background" : (d?.status ?? (context?.isError ? "error" : "completed"));
   } else {
     state.visualStatus = "running";
     scheduleSpinner(context);
@@ -411,9 +413,10 @@ export function renderTeamResult(
         if (d.activeMember) {
           const act = formatActivity(d.activeTool, d.activeTarget);
           const actText = act ? `${act}…` : "thinking…";
+          const activeIcon = theme.fg("accent", options.isPartial ? spinnerGlyph() : "●");
           rows.push(
             truncateToWidth(
-              `${pad}${theme.fg("dim", "├")} ${theme.fg("accent", spinnerGlyph())} ${theme.fg("dim", `R${Math.min((d.round ?? 0) + 1, d.maxRounds ?? 1)}`)} · ${theme.fg("text", d.activeMember)} · ${theme.fg("muted", actText)}`,
+              `${pad}${theme.fg("dim", "├")} ${activeIcon} ${theme.fg("dim", `R${Math.min((d.round ?? 0) + 1, d.maxRounds ?? 1)}`)} · ${theme.fg("text", d.activeMember)} · ${theme.fg("muted", actText)}`,
               usable,
               "…",
             ),
