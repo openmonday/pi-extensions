@@ -1,0 +1,143 @@
+name: Release & Publish
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag name (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+      publish_npm:
+        description: "Also publish @openmonday/pi-* packages to npm (requires NPM_TOKEN secret)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-pi-trans-panel:
+    name: Build pi-trans-panel (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            platform: darwin-arm64
+            executable: pi-trans-panel
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            platform: darwin-x64
+            executable: pi-trans-panel
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: win32-x64
+            executable: pi-trans-panel.exe
+          - os: windows-latest
+            target: aarch64-pc-windows-msvc
+            platform: win32-arm64
+            executable: pi-trans-panel.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --release --locked --manifest-path pi-trans/panel/Cargo.toml --target ${{ matrix.target }}
+      - name: Rename binary for release
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          EXT=""
+          if [[ "${{ matrix.executable }}" == *.exe ]]; then EXT=".exe"; fi
+          cp "pi-trans/panel/target/${{ matrix.target }}/release/${{ matrix.executable }}" "release-assets/pi-trans-panel-${{ matrix.platform }}${EXT}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pi-trans-panel-${{ matrix.platform }}
+          path: release-assets/*
+
+  build-pi-notify-toast:
+    name: Build pi-notify-toast (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            platform: darwin-arm64
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            platform: darwin-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --release --locked --manifest-path pi-notify/toast/Cargo.toml --target ${{ matrix.target }}
+      - name: Rename binary for release
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          cp "pi-notify/toast/target/${{ matrix.target }}/release/pi-notify-toast" "release-assets/pi-notify-toast-${{ matrix.platform }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pi-notify-toast-${{ matrix.platform }}
+          path: release-assets/*
+
+  github-release:
+    name: Create GitHub Release
+    needs: [build-pi-trans-panel, build-pi-notify-toast]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-assets
+          merge-multiple: true
+      - name: Generate SHA256 checksums
+        run: |
+          cd dist-assets
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: dist-assets/*
+
+  publish-npm:
+    name: Publish @openmonday/pi-* to npm
+    needs: [github-release]
+    if: ${{ github.event_name == 'push' || inputs.publish_npm }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+      - name: Check NPM_TOKEN
+        id: check_token
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NPM_TOKEN" ]; then
+            echo "has_token=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::NPM_TOKEN secret is not set; skipping npm publish. Add NPM_TOKEN in repo Settings → Secrets → Actions to enable automatic npm publishing."
+          else
+            echo "has_token=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install dependencies
+        if: steps.check_token.outputs.has_token == 'true'
+        run: npm ci
+      - name: Publish workspace packages
+        if: steps.check_token.outputs.has_token == 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: node scripts/publish-npm.mjs
