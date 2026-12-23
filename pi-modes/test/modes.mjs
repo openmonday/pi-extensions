@@ -15,7 +15,7 @@ function setup(t, entries = [], overrides = {}) {
   const state = { thinking: 'low', warnings: [] };
   let tools = ['bash', 'read'];
   const ctx = { sessionManager: { getEntries: () => entries }, isIdle: () => true,
-    modelRegistry: { find: (provider, id) => ['test', 'TokenFlux · Gemini'].includes(provider) ? { provider, id } : undefined },
+    modelRegistry: { find: (provider, id) => provider === 'test' ? { provider, id } : undefined },
     ui: { setStatus(_, value) { state.status = value; }, notify(message) { state.warnings.push(message); } } };
   registerModes({
     on: (event, fn) => handlers[event] = fn,
@@ -38,8 +38,10 @@ function setup(t, entries = [], overrides = {}) {
     } };
 }
 
-test('minimal overrides dynamic activation and blocks indirect execution', t => {
+test('minimal overrides dynamic activation and blocks indirect execution', async t => {
   const s = setup(t);
+  assert.deepEqual(s.tools(), ['bash', 'read']);
+  await s.select('minimal');
   assert.deepEqual(s.tools(), []);
   s.tools().push('web_enable');
   assert.equal(s.run().result.systemPrompt, '');
@@ -47,7 +49,7 @@ test('minimal overrides dynamic activation and blocks indirect execution', t => 
   assert.equal(s.handlers.tool_call({ toolName: 'codemode' }).block, true);
 });
 test('explicit tool lists, native restoration and first-run lock across resume', async t => {
-  const s = setup(t);
+  const s = setup(t, [], { plan: { prompt: 'You are in read-only planning mode.' } });
   await s.select('web');
   assert.deepEqual(s.tools(), ['web_search', 'fetch_content', 'get_search_content']);
   const web = s.tools();
@@ -63,7 +65,6 @@ test('explicit tool lists, native restoration and first-run lock across resume',
   });
   assert.equal(planRun.result, undefined);
   assert.match(planRun.systemPromptOptions.customPrompt, /read-only/);
-  assert.match(planRun.systemPromptOptions.customPrompt, /Use Context7/);
   assert.match(planRun.systemPromptOptions.sections.tools, /- read: Read file contents/);
   assert.match(planRun.systemPromptOptions.sections.tools, /- web_search: Web research\./);
   assert.doesNotMatch(planRun.systemPromptOptions.sections.tools, /bash/);
@@ -78,8 +79,8 @@ test('explicit tool lists, native restoration and first-run lock across resume',
   assert.deepEqual(resumed.tools(), s.tools());
   assert.equal(resumed.handlers.tool_call({ toolName: 'read' }), undefined);
 });
-test('code mode sets customPrompt and preserves tools, rules, and project context without Pi docs', async t => {
-  const s = setup(t);
+test('non-empty prompt sets customPrompt and preserves tools, rules, and project context without Pi docs', async t => {
+  const s = setup(t, [], { code: { prompt: 'You are a coding assistant.' } });
   await s.select('code');
   const codeRun = s.run({
     selectedTools: ['bash', 'read'],
@@ -91,7 +92,6 @@ test('code mode sets customPrompt and preserves tools, rules, and project contex
   });
   assert.equal(codeRun.result, undefined);
   assert.match(codeRun.systemPromptOptions.customPrompt, /coding assistant/);
-  assert.match(codeRun.systemPromptOptions.customPrompt, /Use Context7/);
   assert.match(codeRun.systemPromptOptions.sections.tools, /- bash: Execute bash commands/);
   assert.match(codeRun.systemPromptOptions.sections.tools, /- read: Read file contents/);
   assert.match(codeRun.systemPromptOptions.sections.rules, /Use bash for file operations like ls, rg, find/);
@@ -117,17 +117,17 @@ test('changing web does not change plan', t => {
 });
 
 test('Alt+M applies model before thinking, preserves nested IDs and respects lock', async t => {
-  const overrides = { minimal: { model: undefined, thinkingLevel: 'off' }, web: { model: 'test/org/model', thinkingLevel: 'high' } };
+  const overrides = { code: { model: undefined, thinkingLevel: 'off' }, minimal: { model: 'test/org/model', thinkingLevel: 'high' } };
   const s = setup(t, [], overrides);
   await s.ready;
   assert.equal(s.state.thinking, 'off');
   await s.handlers['alt+m'](s.ctx);
   assert.deepEqual(s.ctx.model, { provider: 'test', id: 'org/model' });
   assert.equal(s.state.thinking, 'high');
-  assert.equal(s.state.status, ' web');
+  assert.equal(s.state.status, ' minimal');
   s.run();
-  await s.select('minimal');
-  assert.equal(s.state.status, ' web');
+  await s.select('code');
+  assert.equal(s.state.status, ' minimal');
   assert.equal(s.state.thinking, 'high');
   const resumed = setup(t, s.entries, overrides);
   await resumed.ready;
@@ -136,9 +136,9 @@ test('Alt+M applies model before thinking, preserves nested IDs and respects loc
 });
 
 test('unknown model cancels selection without changing tools or thinking', async t => {
-  const s = setup(t, [], { minimal: { model: undefined, thinkingLevel: undefined }, code: { model: 'unknown/id', thinkingLevel: 'high' } });
-  await s.select('code');
-  assert.deepEqual(s.tools(), []);
+  const s = setup(t, [], { web: { model: 'unknown/id', thinkingLevel: 'high' } });
+  await s.select('web');
+  assert.deepEqual(s.tools(), ['bash', 'read']);
   assert.equal(s.state.thinking, 'low');
   assert.match(s.state.warnings.at(-1), /Unknown model/);
   assert.equal(s.entries.length, 0);
@@ -163,17 +163,15 @@ test('mode config validates model and thinkingLevel', t => {
   assert.throws(read, /Invalid model/);
 });
 
-test('minimal and web default to TokenFlux Gemini with medium thinking', async t => {
+test('default modes do not force a provider model or thinkingLevel', async t => {
   const s = setup(t);
   await s.ready;
-  const expected = { provider: 'TokenFlux · Gemini', id: 'gemini-4-hydrogen' };
-  assert.deepEqual(s.ctx.model, expected);
-  assert.equal(s.state.thinking, 'medium');
-  s.ctx.model = undefined;
-  s.state.thinking = 'low';
+  assert.equal(s.ctx.model, undefined);
+  assert.equal(s.state.thinking, 'low');
+  assert.equal(s.state.status, ' code');
   await s.select('web');
-  assert.deepEqual(s.ctx.model, expected);
-  assert.equal(s.state.thinking, 'medium');
+  assert.equal(s.ctx.model, undefined);
+  assert.equal(s.state.thinking, 'low');
 });
 
 test('headless child sessions stay native while interactive forks preserve saved modes, and modes:list exposes snapshots', async t => {
@@ -191,7 +189,7 @@ test('headless child sessions stay native while interactive forks preserve saved
     },
     isIdle: () => true,
     model: { provider: 'custom', id: 'child-model' },
-    modelRegistry: { find: () => ({ provider: 'TokenFlux · Gemini', id: 'gemini-4-hydrogen' }) },
+    modelRegistry: { find: () => ({ provider: 'test', id: 'model' }) },
     ui: { setStatus() {}, notify() {} },
   };
   let setModelCalls = 0;
@@ -248,7 +246,7 @@ test('headless child sessions stay native while interactive forks preserve saved
   let snapshot;
   bus.get('modes:list')(m => { snapshot = m; });
   assert.ok(snapshot instanceof Map);
-  assert.equal(snapshot.get('web').model, 'TokenFlux · Gemini/gemini-4-hydrogen');
+  assert.equal(snapshot.get('web').model, undefined);
   snapshot.get('web').tools.push('mutated');
   assert.ok(!config.modes.get('web').tools.includes('mutated'));
 });

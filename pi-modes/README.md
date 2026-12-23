@@ -8,14 +8,14 @@ Use `/new` to start over. Sessions with existing user messages and no saved mode
 
 | Mode | System prompt | Tools |
 | --- | --- | --- |
-| minimal (default) | Empty (full override) | None |
-| web | Empty (full override) | web_search, fetch_content, get_search_content |
-| plan | prompts/plan.md (+ tools, rules, project context) | web plus read, grep, find, ls |
-| code | prompts/code.md (+ tools, rules, project context) | Original active tools |
+| code (default) | Empty (`""`) | Original active tools |
+| minimal | Empty (`""`) | None |
+| web | Empty (`""`) | web_search, fetch_content, get_search_content |
+| plan | Empty (`""`) | web plus read, grep, find, ls |
 
 ## Configuration
 
-Pi copies missing defaults into `~/.pi/agent/extensions/pi-modes/` on startup. Edit `modes.json` and `prompts/*.md` there, then use `/reload`. The session stores the mode name and lock, not a snapshot of its definition. Editing a definition affects resumed sessions too.
+Pi copies missing defaults into `~/.pi/agent/extensions/pi-modes/` on startup. Edit `modes.json` (and any optional `promptFile` you configure) there, then use `/reload`. The session stores the mode name and lock, not a snapshot of its definition. Editing a definition affects resumed sessions too.
 
 Set `default` to a mode name. Each mode is independent. Set `description`, list all allowed tools in `tools`, and supply either `prompt` or `promptFile` (relative to the configuration directory). Use `[]` for no tools and `""` for a completely empty system prompt (omitting tools, rules, and project context). A non-empty `prompt` or `promptFile` replaces Pi's default preamble and `<docs>` while preserving `<tools>`, `<rules>`, and project `AGENTS.md` context. Use `"native"` for Pi's original prompt or tool selection. Missing tools are skipped with a warning; install pi-web-search for the web tools.
 
