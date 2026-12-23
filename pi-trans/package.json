@@ -1,5 +1,5 @@
 {
-  "name": "pi-trans",
+  "name": "@openmonday/pi-trans",
   "version": "0.1.0",
   "description": "Display-only bilingual translation for the pi coding agent",
   "license": "MIT",
@@ -24,7 +24,8 @@
     "panel/src/",
     "panel/popup.html",
     "panel/bin/",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "pi": {
     "extensions": [
@@ -48,5 +49,12 @@
     "@earendil-works/pi-tui": "1.10.0",
     "@types/node": "^26.6.12",
     "typescript": "^7.1.2"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "homepage": "https://github.com/openmonday/pi-extensions/tree/main/pi-trans#readme",
+  "bugs": {
+    "url": "https://github.com/openmonday/pi-extensions/issues"
   }
 }

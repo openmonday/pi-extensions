@@ -1,5 +1,5 @@
 {
-  "name": "pi-notify",
+  "name": "@openmonday/pi-notify",
   "version": "0.1.0",
   "description": "Claude-style desktop toast for pi.dev when the agent finishes while you are in another app",
   "type": "module",

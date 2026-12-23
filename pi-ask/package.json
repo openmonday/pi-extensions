@@ -1,5 +1,5 @@
 {
-  "name": "pi-ask",
+  "name": "@openmonday/pi-ask",
   "version": "0.1.0",
   "description": "Interactive ask_user tool for pi.dev — lets the pi coding agent ask batched multiple-choice questions with a preselected recommended answer",
   "type": "module",

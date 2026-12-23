@@ -1,9 +1,10 @@
 {
-  "name": "pi-team",
+  "name": "@openmonday/pi-team",
   "version": "0.1.0",
   "type": "module",
   "files": [
-    "src"
+    "src",
+    "LICENSE"
   ],
   "imports": {
     "#src/*": "./src/*"

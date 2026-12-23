@@ -1,5 +1,5 @@
 {
-  "name": "pi-btw",
+  "name": "@openmonday/pi-btw",
   "version": "0.1.0",
   "description": "Minimal /btw side-question extension for pi that reuses the main session KV cache",
   "type": "module",
@@ -10,7 +10,8 @@
   },
   "files": [
     "src",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
@@ -26,5 +27,17 @@
   "scripts": {
     "test": "node --experimental-strip-types --test test/*.test.ts",
     "typecheck": "tsc --noEmit"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/openmonday/pi-extensions.git",
+    "directory": "pi-btw"
+  },
+  "homepage": "https://github.com/openmonday/pi-extensions/tree/main/pi-btw#readme",
+  "bugs": {
+    "url": "https://github.com/openmonday/pi-extensions/issues"
   }
 }

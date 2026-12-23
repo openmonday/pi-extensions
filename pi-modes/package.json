@@ -1,5 +1,5 @@
 {
-  "name": "pi-modes",
+  "name": "@openmonday/pi-modes",
   "version": "0.1.0",
   "type": "module",
   "keywords": [
@@ -15,5 +15,25 @@
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"
-  }
+  },
+  "license": "MIT",
+  "description": "Switchable agent modes (minimal, web, plan, code) with custom system prompts and tool allowlists for Pi",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/openmonday/pi-extensions.git",
+    "directory": "pi-modes"
+  },
+  "homepage": "https://github.com/openmonday/pi-extensions/tree/main/pi-modes#readme",
+  "bugs": {
+    "url": "https://github.com/openmonday/pi-extensions/issues"
+  },
+  "files": [
+    "src",
+    "modes.json",
+    "LICENSE",
+    "README.md"
+  ]
 }

@@ -1,5 +1,5 @@
 {
-  "name": "pi-tap",
+  "name": "@openmonday/pi-tap",
   "version": "0.1.0",
   "description": "/tap, /price, /untap: add third-party API relays like official providers, priced at official rates × a multiplier",
   "license": "MIT",
@@ -21,7 +21,8 @@
   },
   "files": [
     "src/",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "pi": {
     "extensions": [
@@ -46,5 +47,12 @@
   },
   "dependencies": {
     "jsonc-parser": "^3.3.1"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "homepage": "https://github.com/openmonday/pi-extensions/tree/main/pi-tap#readme",
+  "bugs": {
+    "url": "https://github.com/openmonday/pi-extensions/issues"
   }
 }

@@ -1,5 +1,5 @@
 {
-  "name": "pi-web-search",
+  "name": "@openmonday/pi-web-search",
   "version": "0.1.0",
   "description": "Web search, URL fetching, GitHub repo cloning, PDF extraction, YouTube video understanding, and local video analysis for Pi coding agent. Supports OpenAI, Brave, Parallel, TinyFish, Search1API, Searchinfinity, Querit, Tavily, Firecrawl, Crawl4AI, Jina, SERPdive, Kagi, Ollama, AnySearch, Bright Data SERP, SerpBase, SerpApi, Serply, SearchApi, Outcrawl, Sofya, cloro, Autom, SpecStream, You.com, SearXNG, degoog, Exa, Perplexity, Gemini, Kimi, Mistral, and Tabstack.",
   "type": "module",
@@ -42,7 +42,8 @@
   },
   "files": [
     "dist",
-    "src"
+    "src",
+    "LICENSE"
   ],
   "devDependencies": {
     "@earendil-works/pi-ai": "1.10.0",
@@ -85,5 +86,12 @@
     "extensions": [
       "./src/index.ts"
     ]
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "homepage": "https://github.com/openmonday/pi-extensions/tree/main/pi-web-search#readme",
+  "bugs": {
+    "url": "https://github.com/openmonday/pi-extensions/issues"
   }
 }

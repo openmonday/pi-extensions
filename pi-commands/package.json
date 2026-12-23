@@ -1,18 +1,32 @@
 {
-  "name": "pi-commands",
+  "name": "@openmonday/pi-commands",
   "version": "0.1.0",
   "description": "Turn your own shell commands and scripts into pi slash commands",
   "license": "MIT",
-  "keywords": ["pi-package", "commands", "scripts"],
+  "keywords": [
+    "pi-package",
+    "commands",
+    "scripts"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/openmonday/pi-extensions.git",
     "directory": "pi-commands"
   },
   "type": "module",
-  "engines": { "node": ">=22.18.0" },
-  "files": ["src/", "README.md"],
-  "pi": { "extensions": ["./src/index.ts"] },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "files": [
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
   "scripts": {
     "test": "node --experimental-strip-types --test test/*.test.ts",
     "typecheck": "tsc --noEmit"
@@ -26,5 +40,12 @@
     "@earendil-works/pi-tui": "1.10.0",
     "@types/node": "^26.6.12",
     "typescript": "^7.1.2"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "homepage": "https://github.com/openmonday/pi-extensions/tree/main/pi-commands#readme",
+  "bugs": {
+    "url": "https://github.com/openmonday/pi-extensions/issues"
   }
 }

@@ -1,5 +1,5 @@
 {
-  "name": "pi-image",
+  "name": "@openmonday/pi-image",
   "version": "0.1.0",
   "description": "Image generation tool (generate_image) and image provider registration for Pi",
   "type": "module",
@@ -19,5 +19,23 @@
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
     "typebox": "*"
-  }
+  },
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/openmonday/pi-extensions.git",
+    "directory": "pi-image"
+  },
+  "homepage": "https://github.com/openmonday/pi-extensions/tree/main/pi-image#readme",
+  "bugs": {
+    "url": "https://github.com/openmonday/pi-extensions/issues"
+  },
+  "files": [
+    "src",
+    "LICENSE",
+    "README.md"
+  ]
 }
