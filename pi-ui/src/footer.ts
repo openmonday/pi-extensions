@@ -166,7 +166,7 @@ export function renderIdentityRow(info: FooterInfo, width: number, theme: Theme)
 }
 
 /**
- * Stats row: context usage, extension statuses, cost, cache hit rate.
+ * Stats row: context usage, cost, cache hit rate, extension statuses.
  * Groups drop from least to most important when the terminal is narrow, so context usage
  * always survives.
  */
@@ -191,7 +191,7 @@ export function renderStatsRow(info: FooterInfo, stats: FooterStats, width: numb
 	const reserve = right && visibleWidth(primary) + 2 + visibleWidth(right) <= width ? visibleWidth(right) + 2 : 0;
 	// Add the rest only while the row still fits, in the order a reader would drop them.
 	const fitting: string[] = [];
-	for (const group of [...statuses, cost, cache]) {
+	for (const group of [cost, cache, ...statuses]) {
 		if (!group) continue;
 		const next = [...base, ...fitting, group];
 		if (visibleWidth(joinGroups(next, " ", theme)) > width - reserve) continue;

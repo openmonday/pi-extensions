@@ -876,8 +876,8 @@ test("footer groups by question and degrades without cutting words", () => {
 	assert.match(narrow[1]!, /^29\.3%\/1\.0M\s+ code$/);
 	assert.doesNotMatch(narrow[1]!, /cache|\$2\.99/);
 
-	const trans = { ...info, statuses: ["⇄ zh-Hans"] };
-	assert.match(plain(renderFooter(trans, stats, 24, theme as never)[1]!), /⇄ zh-Hans/);
+	const trans = { ...info, statuses: ["⇄ zh-Hans ⇥↵ en"] };
+	assert.match(plain(renderFooter(trans, stats, 80, theme as never)[1]!), /^29\.3%\/1\.0M \$2\.99 cache 94% ⇄ zh-Hans ⇥↵ en$/);
 	assert.equal(plain(renderFooter(trans, stats, 2, theme as never)[1]!), "");
 	assert.equal(plain(renderFooter(trans, stats, 3, theme as never)[1]!), "29%");
 	for (let width = 1; width <= 80; width++) {
