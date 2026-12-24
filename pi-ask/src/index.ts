@@ -114,7 +114,7 @@ export const askUserTool: ToolDefinition<typeof Params, AskDetails> = {
         if (options.isPartial) {
           return [truncateToWidth(`${pad}${theme.fg("dim", "└")} ${theme.fg("muted", "Waiting for answers…")}`, usable, "…")];
         }
-        if (!d || d.answers.length === 0) {
+        if (!d || !Array.isArray(d.answers) || !Array.isArray(d.questions) || d.answers.length === 0) {
           const msg = d?.cancelled && !res.isError ? "Declined" : first?.type === "text" ? first.text : "Cancelled";
           const color = res.isError ? "error" : "dim";
           return [truncateToWidth(`${pad}${theme.fg("dim", "└")} ${theme.fg(color, oneLine(msg, usable))}`, usable, "…")];
