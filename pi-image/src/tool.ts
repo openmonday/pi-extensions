@@ -27,7 +27,7 @@ const Params = Type.Object({
   input_images: Type.Optional(
     Type.Array(Type.String(), {
       description:
-        "Optional local file paths of reference images or images to edit (PNG, JPEG, WebP, GIF). Requires a model that supports image input (e.g. nano-banana-3; GPT Image models are text-to-image only).",
+        "Optional local file paths of reference images or images to edit (PNG, JPEG, WebP). Requires a model that supports image input (e.g. nano-banana-3; GPT Image models are text-to-image only).",
     }),
   ),
   output_path: Type.Optional(
@@ -40,27 +40,40 @@ const Params = Type.Object({
 
 type GenerateImageParams = Static<typeof Params>;
 
+const MIME_TO_EXT: Record<string, string> = {
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/webp": ".webp",
+};
+
 const EXT_TO_MIME: Record<string, string> = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".webp": "image/webp",
-  ".gif": "image/gif",
 };
 
-const MIME_TO_EXT: Record<string, string> = {
-  "image/png": ".png",
-  "image/jpeg": ".jpg",
-  "image/webp": ".webp",
-  "image/gif": ".gif",
-};
-
-function mimeFromPath(filePath: string): string {
-  const mime = EXT_TO_MIME[extname(filePath).toLowerCase()];
-  if (!mime) {
-    throw new Error(`Unsupported image extension for "${filePath}". Supported: .png, .jpg, .jpeg, .webp, .gif`);
+export function detectImageMime(buf: Buffer): string | null {
+  if (
+    buf.length >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return "image/png";
   }
-  return mime;
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (buf.length >= 12 && buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP") {
+    return "image/webp";
+  }
+  return null;
 }
 
 function extFromMime(mimeType: string): string {
@@ -86,7 +99,8 @@ function buildOutputPath(
   const abs = resolveFilePath(outputPath, cwd);
   const existingExt = extname(abs);
   const base = existingExt ? abs.slice(0, -existingExt.length) : abs;
-  const finalExt = existingExt || ext;
+  const existingMime = EXT_TO_MIME[existingExt.toLowerCase()];
+  const finalExt = existingExt && existingMime === mimeType.toLowerCase() ? existingExt : ext;
   return total > 1 ? `${base}-${index + 1}${finalExt}` : `${base}${finalExt}`;
 }
 
@@ -159,9 +173,12 @@ export function createGenerateImageTool() {
         for (const rawPath of params.input_images) {
           const absPath = resolveFilePath(rawPath, ctx.cwd);
           try {
-            const mimeType = mimeFromPath(absPath);
-            const data = readFileSync(absPath).toString("base64");
-            input.push({ type: "image", data, mimeType });
+            const buf = readFileSync(absPath);
+            const mimeType = detectImageMime(buf);
+            if (!mimeType) {
+              throw new Error(`Unsupported or invalid image format. Only PNG, JPEG, and WebP are supported.`);
+            }
+            input.push({ type: "image", data: buf.toString("base64"), mimeType });
           } catch (err) {
             return {
               content: [
@@ -205,10 +222,11 @@ export function createGenerateImageTool() {
       for (let i = 0; i < total; i++) {
         const block = res.output[i];
         if (block?.type !== "image" || !block.data) continue;
-        const mimeType = block.mimeType ?? "image/png";
+        const buf = Buffer.from(block.data, "base64");
+        const mimeType = detectImageMime(buf) ?? block.mimeType ?? "image/png";
         const target = buildOutputPath(params.output_path, ctx.cwd, mimeType, i, total);
         mkdirSync(dirname(target), { recursive: true });
-        writeFileSync(target, Buffer.from(block.data, "base64"));
+        writeFileSync(target, buf);
         savedPaths.push(target);
         imageBlocks.push({ type: "image", data: block.data, mimeType });
       }

@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateRelayImages, registerImageProviders, stripJsonc } from "../src/providers.ts";
-import { createGenerateImageTool, selectImageModel } from "../src/tool.ts";
+import { createGenerateImageTool, detectImageMime, selectImageModel } from "../src/tool.ts";
 
 const PNG_1X1_B64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -219,4 +219,71 @@ test("generate_image tool saves output to output_path, reads input_images, and r
   assert.match(res.content[0].text, /out\/result\.png/);
   assert.equal(res.content[1].type, "image");
   assert.equal(res.content[1].data, PNG_1X1_B64);
+});
+
+test("detectImageMime sniffs PNG, JPEG, and WebP magic bytes and rejects unsupported formats", () => {
+  assert.equal(detectImageMime(Buffer.from(PNG_1X1_B64, "base64")), "image/png");
+  assert.equal(detectImageMime(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])), "image/jpeg");
+  assert.equal(detectImageMime(Buffer.from("RIFF\x00\x00\x00\x00WEBP", "latin1")), "image/webp");
+  assert.equal(detectImageMime(Buffer.from("GIF89a\x01\x00", "latin1")), null);
+  assert.equal(detectImageMime(Buffer.from("not an image")), null);
+});
+
+test("generate_image sniffs input_images MIME type regardless of extension and aligns output extension", async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "pi-image-mime-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
+  // Save JPEG bytes with a .png extension (the common mismatch case)
+  writeFileSync(join(cwd, "mislabeled.png"), jpegBytes);
+  writeFileSync(join(cwd, "anim.gif"), Buffer.from("GIF89a\x01\x00", "latin1"));
+
+  const seenCalls = [];
+  const tool = createGenerateImageTool();
+  const ctx = {
+    cwd,
+    modelRegistry: {
+      getAvailableOfType: async () => [
+        { api: "google-gemini-images", provider: "TokenFlux · Nano Banana", id: "nano-banana-3" },
+      ],
+      generateImages: async (model, context) => {
+        seenCalls.push(context);
+        return {
+          api: model.api,
+          provider: model.provider,
+          model: model.id,
+          output: [{ type: "image", data: jpegBytes.toString("base64"), mimeType: "image/jpeg" }],
+          stopReason: "stop",
+          timestamp: Date.now(),
+        };
+      },
+    },
+  };
+
+  const res = await tool.execute(
+    "call-mime",
+    {
+      prompt: "restyle",
+      input_images: ["mislabeled.png"],
+      output_path: "out/result.png",
+    },
+    undefined,
+    undefined,
+    ctx,
+  );
+
+  assert.equal(res.isError, undefined);
+  assert.equal(seenCalls[0].input[1].mimeType, "image/jpeg");
+  assert.ok(existsSync(join(cwd, "out/result.jpg")));
+  assert.equal(existsSync(join(cwd, "out/result.png")), false);
+  assert.equal(res.content[1].mimeType, "image/jpeg");
+
+  const gifRes = await tool.execute(
+    "call-gif",
+    { prompt: "restyle", input_images: ["anim.gif"] },
+    undefined,
+    undefined,
+    ctx,
+  );
+  assert.equal(gifRes.isError, true);
+  assert.match(gifRes.content[0].text, /Only PNG, JPEG, and WebP are supported/);
 });
