@@ -55,6 +55,7 @@ import piUi, {
 	randomDesign,
 	parseDiff,
 	prefixPromptLine,
+	renderDiff,
 	renderHeaderLines,
 	resolveUsedTokens,
 	rowsForContent,
@@ -521,6 +522,63 @@ test("parseDiff handles Pi's numbered rows, hunks, omissions, inline spans, and 
 			["add", 2],
 		],
 	);
+});
+
+test("long diff lines center the change window when collapsed and soft-wrap with continuation gutters when expanded", () => {
+	const theme = themeSpy();
+	const prefix = "const serviceConfig = { endpoint: \"https://api.internal.example.com/v2\", region: \"us-east-1\", ";
+	const suffix = ", keepAlive: true, compression: \"gzip\" };";
+	const removedLine = `${prefix}timeout: 3000, backoff: "linear"${suffix}`;
+	const addedLine = `${prefix}timeout: 5000, backoff: "exponential"${suffix}`;
+	const rows = parseDiff(`-42 ${removedLine}\n+42 ${addedLine}`);
+
+	// Collapsed: shifts the horizontal window to the changed tokens and hints that lines were clipped.
+	const collapsedRaw = renderDiff(rows, {
+		width: 60,
+		filePath: "config.ts",
+		expanded: false,
+		collapsedLines: 12,
+		theme: theme as never,
+		expandHint: "click to expand",
+	});
+	const collapsedPlain = collapsedRaw.map(plain);
+	assert.equal(collapsedPlain.length, 3);
+	for (const line of collapsedRaw) {
+		assert.ok(visibleWidth(line) <= 60, `collapsed line exceeded width: ${visibleWidth(line)}`);
+	}
+	assert.match(collapsedPlain[0]!, /^42 ▌│ ….*timeout: 3000.*linear/);
+	assert.match(collapsedPlain[1]!, /^42 ▌│ ….*timeout: 5000.*exponential/);
+	assert.match(collapsedPlain[2]!, /… 2 long lines clipped · click to expand/);
+
+	// Expanded: soft-wraps full lines with ▌┆ continuation gutters and full-width row backgrounds.
+	const expandedRaw = renderDiff(rows, {
+		width: 60,
+		filePath: "config.ts",
+		expanded: true,
+		collapsedLines: 12,
+		theme: theme as never,
+		expandHint: "click to expand",
+	});
+	const expandedPlain = expandedRaw.map(plain);
+	assert.ok(expandedPlain.length > 4, "long lines should wrap into multiple visual rows");
+	for (const line of expandedRaw) {
+		assert.ok(visibleWidth(line) <= 60, `expanded line exceeded width: ${visibleWidth(line)}`);
+		assert.match(line, /\x1b\[48;2;/, "every wrapped segment keeps tinted row background");
+	}
+	assert.ok(expandedPlain.some((l) => /^   ▌┆ /.test(l)), "wrapped continuations use ▌┆ gutter");
+	const joinedExpanded = expandedPlain.join("\n");
+	assert.ok(joinedExpanded.includes("const serviceConfig"));
+	assert.ok(joinedExpanded.includes("timeout: 3000"));
+	assert.ok(joinedExpanded.includes("timeout: 5000"));
+	assert.ok(joinedExpanded.includes('compression: "gzip"'));
+	assert.ok(!joinedExpanded.includes("long lines clipped"));
+
+	// Lines longer than 600 chars still compute inline spans via prefix/suffix trimming.
+	const pad = "x".repeat(700);
+	const longSpans = computeInlineSpans(`${pad} oldToken ${pad}`, `${pad} newToken ${pad}`);
+	assert.ok(longSpans);
+	assert.deepEqual(longSpans.removed, [{ start: 701, end: 709 }]);
+	assert.deepEqual(longSpans.added, [{ start: 701, end: 709 }]);
 });
 
 test("tool cards restore 46be1b6 self-shell style across built-in, MCP, codemode, and generic tools", async () => {

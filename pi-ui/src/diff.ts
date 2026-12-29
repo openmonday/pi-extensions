@@ -13,7 +13,14 @@
 
 import { getLanguageFromPath, highlightCode } from "@earendil-works/pi-coding-agent";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { type Color, colorToRgb, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import {
+	type Color,
+	colorToRgb,
+	sliceByColumn,
+	truncateToWidth,
+	visibleWidth,
+	wrapTextWithAnsi,
+} from "@earendil-works/pi-tui";
 import { diffWordsWithSpace } from "diff";
 
 export type DiffRowKind = "add" | "remove" | "context" | "meta" | "omission";
@@ -114,7 +121,7 @@ export function limitRows(rows: readonly DiffRow[], limit: number): { rows: Diff
 }
 
 // ── theme-aware diff tint palette ────────────────────────────────────────────
-const ANSI_BG_RESET = "\x1b[49m";
+const ANSI_RESET = "\x1b[0m";
 const ANSI_SGR_RE = /\x1b\[([0-9;]*)m/g;
 
 type TintTarget = { lightness: number; minSat: number; maxSat: number };
@@ -241,19 +248,81 @@ export function resolveDiffPalette(theme: Theme): DiffPalette {
 const MAX_INLINE_LENGTH = 600;
 const MIN_INLINE_SIMILARITY = 0.25;
 
-/** Compute changed character spans for a paired remove/add line using `diffWordsWithSpace`. */
+/**
+ * Compute changed character spans for a paired remove/add line using `diffWordsWithSpace`.
+ * For very long lines (`> MAX_INLINE_LENGTH`), trims common prefix/suffix first so inline
+ * highlights and change-focused collapsed windows still work without blowing up diff cost.
+ */
 export function computeInlineSpans(
 	removed: string,
 	added: string,
 ): { removed: DiffSpan[]; added: DiffSpan[] } | null {
 	if (!removed || !added) return null;
-	if (removed.length > MAX_INLINE_LENGTH || added.length > MAX_INLINE_LENGTH) return null;
-	const parts = diffWordsWithSpace(removed, added);
-	let shared = 0;
+
+	let prefixLen = 0;
+	let suffixLen = 0;
+	let remTarget = removed;
+	let addTarget = added;
+	let outerShared = 0;
+
+	if (removed.length > MAX_INLINE_LENGTH || added.length > MAX_INLINE_LENGTH) {
+		const minLen = Math.min(removed.length, added.length);
+		while (prefixLen < minLen && removed.charCodeAt(prefixLen) === added.charCodeAt(prefixLen)) {
+			prefixLen += 1;
+		}
+		if (prefixLen > 0) {
+			const prev = removed.charCodeAt(prefixLen - 1);
+			if (prev >= 0xd800 && prev <= 0xdbff) prefixLen -= 1;
+		}
+		// Snap back to a word boundary (bounded) so `diffWordsWithSpace` highlights whole tokens.
+		let prefixBack = 0;
+		while (prefixLen > 0 && prefixBack < 64 && /\w/.test(removed[prefixLen - 1]!)) {
+			prefixLen -= 1;
+			prefixBack += 1;
+		}
+		const maxSuffix = minLen - prefixLen;
+		while (
+			suffixLen < maxSuffix &&
+			removed.charCodeAt(removed.length - 1 - suffixLen) === added.charCodeAt(added.length - 1 - suffixLen)
+		) {
+			suffixLen += 1;
+		}
+		if (suffixLen > 0) {
+			const first = removed.charCodeAt(removed.length - suffixLen);
+			if (first >= 0xdc00 && first <= 0xdfff) suffixLen -= 1;
+		}
+		let suffixBack = 0;
+		while (suffixLen > 0 && suffixBack < 64 && /\w/.test(removed[removed.length - suffixLen]!)) {
+			suffixLen -= 1;
+			suffixBack += 1;
+		}
+
+		remTarget = removed.slice(prefixLen, removed.length - suffixLen);
+		addTarget = added.slice(prefixLen, added.length - suffixLen);
+		outerShared =
+			removed.slice(0, prefixLen).replace(/\s+/g, "").length +
+			removed.slice(removed.length - suffixLen).replace(/\s+/g, "").length;
+
+		// If the differing middle is still huge, highlight the whole differing slice when similarity holds.
+		if (remTarget.length > MAX_INLINE_LENGTH || addTarget.length > MAX_INLINE_LENGTH) {
+			const remNonWs = remTarget.replace(/\s+/g, "").length;
+			const addNonWs = addTarget.replace(/\s+/g, "").length;
+			const denom = Math.max(1, outerShared + Math.max(remNonWs, addNonWs));
+			if (outerShared / denom < MIN_INLINE_SIMILARITY) return null;
+			const remSpans: DiffSpan[] =
+				remTarget.length > 0 ? [{ start: prefixLen, end: removed.length - suffixLen }] : [];
+			const addSpans: DiffSpan[] =
+				addTarget.length > 0 ? [{ start: prefixLen, end: added.length - suffixLen }] : [];
+			return remSpans.length === 0 && addSpans.length === 0 ? null : { removed: remSpans, added: addSpans };
+		}
+	}
+
+	const parts = diffWordsWithSpace(remTarget, addTarget);
+	let shared = outerShared;
 	let totalRemoved = 0;
 	let totalAdded = 0;
-	let remPos = 0;
-	let addPos = 0;
+	let remPos = prefixLen;
+	let addPos = prefixLen;
 	const remSpans: DiffSpan[] = [];
 	const addSpans: DiffSpan[] = [];
 
@@ -281,7 +350,7 @@ export function computeInlineSpans(
 }
 
 /** Pair adjacent remove/add blocks and compute per-row inline highlight spans. */
-function buildInlineSpanMap(rows: readonly DiffRow[]): Map<number, DiffSpan[]> {
+function buildInlineSpanMap(rows: readonly DiffRow[], normContent: readonly string[]): Map<number, DiffSpan[]> {
 	const map = new Map<number, DiffSpan[]>();
 	let i = 0;
 	while (i < rows.length) {
@@ -297,7 +366,7 @@ function buildInlineSpanMap(rows: readonly DiffRow[]): Map<number, DiffSpan[]> {
 		const addCount = i - addStart;
 		const pairs = Math.min(remCount, addCount);
 		for (let p = 0; p < pairs; p++) {
-			const pair = computeInlineSpans(rows[remStart + p]!.content, rows[addStart + p]!.content);
+			const pair = computeInlineSpans(normContent[remStart + p]!, normContent[addStart + p]!);
 			if (!pair) continue;
 			if (pair.removed.length > 0) map.set(remStart + p, pair.removed);
 			if (pair.added.length > 0) map.set(addStart + p, pair.added);
@@ -388,23 +457,63 @@ function highlightLines(lines: readonly string[], language: string | undefined):
 }
 
 /**
- * Render diff rows within `width`: syntax-highlighted code, theme-aware soft tinted row
- * backgrounds, word-level inline diff emphasis, line-number gutter, and `▌│` change bar.
+ * Clip a styled diff line to `codeBudget` columns.
+ * When `spans` mark inline edits further right than the default left-anchored view,
+ * shift the visible window around the first change with left context and `…` markers
+ * so collapsed diffs still show what actually changed.
  */
-export function renderDiffRows(
+function sliceDiffWindow(
+	styledCode: string,
+	plainText: string,
+	codeBudget: number,
+	spans: readonly DiffSpan[] | undefined,
+	theme: Theme,
+	rowBg?: string,
+): { text: string; clipped: boolean } {
+	const totalWidth = visibleWidth(plainText);
+	if (totalWidth <= codeBudget) return { text: styledCode, clipped: false };
+	if (codeBudget <= 2) {
+		return { text: truncateToWidth(styledCode, codeBudget, "…"), clipped: true };
+	}
+
+	let startCol = 0;
+	const firstSpan = spans?.[0];
+	if (firstSpan) {
+		const changeCol = visibleWidth(plainText.slice(0, firstSpan.start));
+		const changeEndCol = visibleWidth(plainText.slice(0, firstSpan.end));
+		const leftContext = Math.min(16, Math.max(4, Math.floor(codeBudget * 0.25)));
+		if (changeEndCol > codeBudget - 1 && changeCol >= leftContext) {
+			startCol = Math.max(0, changeCol - leftContext);
+			const maxStart = Math.max(0, totalWidth - (codeBudget - 1));
+			if (startCol > maxStart) startCol = maxStart;
+		}
+	}
+
+	const hasLeft = startCol > 0;
+	const hasRight = startCol + (codeBudget - (hasLeft ? 1 : 0)) < totalWidth;
+	const sliceBudget = Math.max(0, codeBudget - (hasLeft ? 1 : 0) - (hasRight ? 1 : 0));
+	const core = sliceBudget > 0 ? sliceByColumn(styledCode, startCol, sliceBudget, true) : "";
+	const ellipsis = rowBg ? `${rowBg}${keepBg(theme.fg("dim", "…"), rowBg)}` : theme.fg("dim", "…");
+	const leftMark = hasLeft ? ellipsis : "";
+	const rightMark = hasRight ? ellipsis : "";
+	return { text: `${leftMark}${core}${rightMark}`, clipped: true };
+}
+
+function renderDiffRowsDetailed(
 	rows: readonly DiffRow[],
 	width: number,
 	filePath: string | undefined,
 	theme: Theme,
-): string[] {
-	if (rows.length === 0) return [];
+	wrap: boolean,
+): { lines: string[]; clippedLines: number } {
+	if (rows.length === 0) return { lines: [], clippedLines: 0 };
 	const language = filePath ? getLanguageFromPath(filePath) : undefined;
 	const numberWidth = numberColumnWidth(rows);
 	const palette = resolveDiffPalette(theme);
-	const inlineMap = buildInlineSpanMap(rows);
 
 	// Highlight each polarity as a cohesive block so multi-line strings/comments stay accurate.
 	const normContent = rows.map((row) => normalizeTabs(row.content));
+	const inlineMap = buildInlineSpanMap(rows, normContent);
 	const addIndices: number[] = [];
 	const removeIndices: number[] = [];
 	const contextIndices: number[] = [];
@@ -429,7 +538,15 @@ export function renderDiffRows(
 	fillHighlighted(removeIndices);
 	fillHighlighted(contextIndices);
 
+	const blankNumSegment = numberWidth > 0 ? " ".repeat(numberWidth + 1) : "";
+	const divider = theme.fg("dim", "│ ");
+	const contDivider = theme.fg("dim", "┆ ");
+	const gutterPlainWidth = (numberWidth > 0 ? numberWidth + 1 : 0) + 1 + 2;
+	const codeBudget = Math.max(1, width - gutterPlainWidth);
+
 	const lines: string[] = [];
+	let clippedLines = 0;
+
 	for (let i = 0; i < rows.length; i++) {
 		const row = rows[i]!;
 		if (row.kind === "meta") {
@@ -452,27 +569,65 @@ export function renderDiffRows(
 				: row.kind === "remove"
 					? theme.fg("error", "▌")
 					: " ";
-		const divider = theme.fg("dim", "│ ");
-		const gutterPlainWidth = (numberWidth > 0 ? numberWidth + 1 : 0) + 1 + 2;
-		const codeBudget = Math.max(1, width - gutterPlainWidth);
 
-		const rawCode = highlighted.get(i) ?? normContent[i]!;
-		const clippedCode = truncateToWidth(rawCode, codeBudget, "…");
-		const clippedWidth = visibleWidth(clippedCode);
-		const fillPad = " ".repeat(Math.max(0, codeBudget - clippedWidth));
+		const plainText = normContent[i]!;
+		const rawCode = highlighted.get(i) ?? plainText;
 
 		if (row.kind === "add" || row.kind === "remove") {
 			const rowBg = row.kind === "add" ? palette.addRowBgAnsi : palette.removeRowBgAnsi;
 			const emphBg = row.kind === "add" ? palette.addEmphasisBgAnsi : palette.removeEmphasisBgAnsi;
-			const gutter = `${rowBg}${keepBg(`${numSegment}${bar}${divider}`, rowBg)}`;
-			const body = paintTintedCode(clippedCode, rowBg, emphBg, inlineMap.get(i));
-			lines.push(`${gutter}${body}${rowBg}${fillPad}${ANSI_BG_RESET}`);
+			const spans = inlineMap.get(i);
+			const painted = paintTintedCode(rawCode, rowBg, emphBg, spans);
+			const firstGutter = `${rowBg}${keepBg(`${numSegment}${bar}${divider}`, rowBg)}`;
+
+			if (wrap) {
+				const wrapped = visibleWidth(plainText) > codeBudget ? wrapTextWithAnsi(painted, codeBudget) : [painted];
+				const contGutter = `${rowBg}${keepBg(`${blankNumSegment}${bar}${contDivider}`, rowBg)}`;
+				for (let s = 0; s < wrapped.length; s++) {
+					const seg = wrapped[s]!;
+					const fillPad = " ".repeat(Math.max(0, codeBudget - visibleWidth(seg)));
+					const gutter = s === 0 ? firstGutter : contGutter;
+					lines.push(`${gutter}${seg}${rowBg}${fillPad}${ANSI_RESET}`);
+				}
+			} else {
+				const { text: body, clipped } = sliceDiffWindow(painted, plainText, codeBudget, spans, theme, rowBg);
+				if (clipped) clippedLines += 1;
+				const fillPad = " ".repeat(Math.max(0, codeBudget - visibleWidth(body)));
+				lines.push(`${firstGutter}${body}${rowBg}${fillPad}${ANSI_RESET}`);
+			}
 		} else {
-			const body = highlighted.has(i) ? clippedCode : theme.fg("dim", clippedCode);
-			lines.push(`${numSegment}${bar}${divider}${body}`);
+			const styledContext = highlighted.has(i) ? rawCode : theme.fg("dim", rawCode);
+			if (wrap) {
+				const wrapped =
+					visibleWidth(plainText) > codeBudget ? wrapTextWithAnsi(styledContext, codeBudget) : [styledContext];
+				for (let s = 0; s < wrapped.length; s++) {
+					const prefix = s === 0 ? `${numSegment}${bar}${divider}` : `${blankNumSegment}${bar}${contDivider}`;
+					lines.push(`${prefix}${wrapped[s]!}`);
+				}
+			} else {
+				const { text: body, clipped } = sliceDiffWindow(styledContext, plainText, codeBudget, undefined, theme);
+				if (clipped) clippedLines += 1;
+				lines.push(`${numSegment}${bar}${divider}${body}`);
+			}
 		}
 	}
-	return lines;
+	return { lines, clippedLines };
+}
+
+/**
+ * Render diff rows within `width`: syntax-highlighted code, theme-aware soft tinted row
+ * backgrounds, word-level inline diff emphasis, line-number gutter, and `▌│` change bar.
+ * When `options.wrap` is true, long lines soft-wrap with a `▌┆` continuation gutter;
+ * otherwise long lines use a change-focused horizontal window.
+ */
+export function renderDiffRows(
+	rows: readonly DiffRow[],
+	width: number,
+	filePath: string | undefined,
+	theme: Theme,
+	options?: { wrap?: boolean },
+): string[] {
+	return renderDiffRowsDetailed(rows, width, filePath, theme, Boolean(options?.wrap)).lines;
 }
 
 /** `3 added, 1 removed` — omitted when the diff is empty. */
@@ -520,7 +675,8 @@ export function renderDiffHeader(
 }
 
 /**
- * Collapsed diff: a few leading rows plus a `… N more lines` hint. Expanded diffs show all rows.
+ * Collapsed diff: a few leading rows with change-focused horizontal windows plus an expand hint
+ * when rows or long lines are clipped. Expanded diffs show all rows with soft-wrapped long lines.
  */
 export function renderDiff(
 	rows: readonly DiffRow[],
@@ -536,12 +692,26 @@ export function renderDiff(
 	const { rows: visible, hidden } = options.expanded
 		? { rows: [...rows], hidden: 0 }
 		: limitRows(rows, options.collapsedLines);
-	const lines = renderDiffRows(visible, options.width, options.filePath, options.theme);
+	const { lines, clippedLines } = renderDiffRowsDetailed(
+		visible,
+		options.width,
+		options.filePath,
+		options.theme,
+		options.expanded,
+	);
+	const hint = options.expandHint ? ` · ${options.expandHint}` : "";
 	if (hidden > 0) {
-		const hint = options.expandHint ? ` · ${options.expandHint}` : "";
 		lines.push(
 			truncateToWidth(
 				options.theme.fg("dim", `… ${hidden} more line${hidden === 1 ? "" : "s"}${hint}`),
+				options.width,
+				"…",
+			),
+		);
+	} else if (!options.expanded && clippedLines > 0) {
+		lines.push(
+			truncateToWidth(
+				options.theme.fg("dim", `… ${clippedLines} long line${clippedLines === 1 ? "" : "s"} clipped${hint}`),
 				options.width,
 				"…",
 			),
