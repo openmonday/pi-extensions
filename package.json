@@ -18,7 +18,8 @@
     "pi-tap",
     "pi-ui",
     "pi-image",
-    "pi-modes"
+    "pi-modes",
+    "pi-caffeinate"
   ],
   "pi": {
     "extensions": [
@@ -33,7 +34,8 @@
       "./pi-tap/src/index.ts",
       "./pi-ui/src/index.ts",
       "./pi-image/src/index.ts",
-      "./pi-modes/src/index.ts"
+      "./pi-modes/src/index.ts",
+      "./pi-caffeinate/src/index.ts"
     ]
   }
 }

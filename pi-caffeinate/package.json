@@ -1,0 +1,51 @@
+{
+  "name": "@openmonday/pi-caffeinate",
+  "version": "0.1.0",
+  "description": "Prevent macOS idle sleep while the Pi agent is running while still letting the display turn off",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "files": [
+    "src/",
+    "LICENSE",
+    "README.md"
+  ],
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": ">=0.80.4"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/openmonday/pi-extensions.git",
+    "directory": "pi-caffeinate"
+  },
+  "keywords": [
+    "pi-package",
+    "caffeinate",
+    "macos",
+    "sleep",
+    "coding-agent"
+  ],
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/openmonday/pi-extensions/issues"
+  },
+  "homepage": "https://github.com/openmonday/pi-extensions/tree/main/pi-caffeinate#readme",
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  }
+}

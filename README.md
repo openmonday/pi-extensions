@@ -1,7 +1,7 @@
 # pi-extensions
 
 <p align="center">
-  <strong>A curated suite of 12 modular extensions for the <a href="https://pi.dev">Pi coding agent</a>.</strong><br/>
+  <strong>A curated suite of 13 modular extensions for the <a href="https://pi.dev">Pi coding agent</a>.</strong><br/>
   Install only the extensions you need, or load the full suite in one command.
 </p>
 
@@ -52,6 +52,7 @@ pi install git:github.com/openmonday/pi-extensions
 | [**pi-image**](pi-image/README.md) | `@openmonday/pi-image` | Native image generation & editing (`google-gemini-images`, `openai-images`) | `generate_image` |
 | [**pi-commands**](pi-commands/README.md) | `@openmonday/pi-commands` | Turn your own shell commands and scripts into reusable `/` slash commands | `commands.json` |
 | [**pi-tap**](pi-tap/README.md) | `@openmonday/pi-tap` | Add third-party API relays like official providers with official presets × multiplier pricing | `/tap`, `/price`, `/untap` |
+| [**pi-caffeinate**](pi-caffeinate/README.md) | `@openmonday/pi-caffeinate` | Prevent macOS idle sleep while the agent is running while letting the display turn off | `/caffeinate` |
 
 ---
 
