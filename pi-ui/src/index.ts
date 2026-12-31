@@ -20,12 +20,14 @@ import { createHeaderComponent } from "./header.ts";
 import { installAnchoredToolExpand, installToolGrouping, type ToolGroupingHooks } from "./tool-group.ts";
 import { createToolRenderers } from "./tools.ts";
 import { installUserMessageStyle, type UserMessageHooks } from "./user-message.ts";
+import { watchSystemAppearance } from "./system-appearance.ts";
 
 export default function piUi(pi: ExtensionAPI, overrides?: Partial<Options>): void {
 	setOptions(overrides);
 	let toolGrouping: ToolGroupingHooks | undefined;
 	let anchoredExpand: { shutdown(): void } | undefined;
 	let userMessage: UserMessageHooks | undefined;
+	let stopAppearance: (() => void) | undefined;
 
 	let initialized = false;
 	function initializeRendering(hasUI: boolean): void {
@@ -49,6 +51,8 @@ export default function piUi(pi: ExtensionAPI, overrides?: Partial<Options>): vo
 	pi.on("session_start", async (_event, ctx) => {
 		initializeRendering(ctx.hasUI);
 		if (!ctx.hasUI) return;
+		stopAppearance?.();
+		stopAppearance = watchSystemAppearance(pi, ctx.ui);
 		toolGrouping?.setTheme(ctx.ui.theme);
 
 		if (config.header) {
@@ -68,6 +72,8 @@ export default function piUi(pi: ExtensionAPI, overrides?: Partial<Options>): vo
 	});
 
 	pi.on("session_shutdown", async (_event, ctx) => {
+		stopAppearance?.();
+		stopAppearance = undefined;
 		removePromptEditor(ctx);
 		anchoredExpand?.shutdown();
 		anchoredExpand = undefined;
